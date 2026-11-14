@@ -1,0 +1,143 @@
+# School Manager - ClasseViva Read API
+
+> Authenticated read-only proxy to the ClasseViva (Spaggiari) school register.
+> Base URL: https://school.brusegan.it/api/
+> All responses are JSON. No data is stored server-side: every request fetches
+> live data from web.spaggiari.eu. Credentials are never persisted; only the
+> ClasseViva session token is cached for the session lifetime.
+
+## Authentication
+
+Sessions are created via a login request using ClasseViva credentials.
+
+### Login
+POST /api/?action=login
+Content-Type: application/json
+
+{"uid": "CLASSEVIVA_USER_CODE", "pass": "CLASSEVIVA_PASSWORD"}
+
+Response 200:
+{"token": "<48-hex-char token>", "student": "<studentId>", "expires": <unix ts>}
+
+Errors: 400 missing fields; 422/4xx forwarded from ClasseViva (e.g. WrongCredentials).
+
+### Using the token
+Send it on every data request, either:
+  Authorization: Bearer <token>        (preferred)
+  or query param: ?key=<token>
+
+### Logout (revokes the session)
+POST /api/?action=logout
+Authorization: Bearer <token>
+
+Response 200: {"ok": true}
+Sessions also expire at the ClasseViva token expiry, or when upstream returns
+401/403 (the session is then destroyed and login must be repeated).
+
+## Data endpoints
+
+All data endpoints are GET and require an authenticated session.
+Unknown section -> 400 {"error":"unknown section","sections":[...]}.
+
+GET /api/?section=<section>[&from=YYYYMMDD&to=YYYYMMDD]
+
+| section     | date range | upstream notes                              |
+|-------------|------------|---------------------------------------------|
+| agenda      | optional   | homework/tests/events (evtCode AGHW/AGNT/AGCR) |
+| lessons     | optional   | timetable lessons                           |
+| grades      | no         | grades                                      |
+| attendance  | optional   | absences/delays/early exits                 |
+| notes       | no         | disciplinary notes                          |
+| noticeboard | filtered server-side | circulars (metadata, attachments list)   |
+| didactics   | no         | didactic materials                          |
+| schoolbooks | no         | textbooks                                   |
+| documents   | no         | school documents                            |
+
+Dates accept YYYYMMDD or YYYY-MM-DD. `from` and `to` must be given together.
+Responses are the raw ClasseViva JSON payloads, unmodified.
+
+## Noticeboard: reading full circulars and attachments
+
+### List with filters
+GET /api/?section=noticeboard[&from=&to=&read=&attach=&category=]
+
+Local filters applied on top of the raw list (newest first upstream):
+- from/to  : cntValidFrom within range (YYYYMMDD or YYYY-MM-DD)
+- read     : 1 = already read, 0 = unread (readStatus)
+- attach   : 1 = only items with attachments (cntHasAttach)
+- category : exact match on cntCategory (e.g. "Circolare")
+
+The response adds "count". Item fields include pubId, pubDT, readStatus,
+evtCode, cntTitle, cntCategory, cntValidFrom/To, needJoin/needReply/needSign
+(do NOT auto-join/reply/sign: those actions are out of scope) and
+attachments[] = {fileName, attachNum}.
+
+### Full text of one circular
+GET /api/?section=noticeboard_item&pubId=<id>&evtCode=<code>
+
+pubId and evtCode come from the list item (evtCode can be CF, CF_SDG, ...).
+Response:
+  {"pubId":..., "evtCode":"CF", "title":"...", "body":"...",
+   "bodyStatus":"available|unavailable",
+   "attachments":[{"attachNum":1,"fileName":"..."}],
+   "retrievedAt":"<UTC ISO>", "sideEffects":["marked-as-read"]}
+
+bodyStatus="unavailable" means the source returned no body — never infer it
+from the title. retrievedAt is fetch time, NOT the publication date (pubDT).
+
+### Original attachment (binary download)
+GET /api/?section=attachment&pubId=<id>&evtCode=<code>&num=<attachNum>
+
+Returns the original file bytes with its Content-Type and Content-Disposition.
+Use it when conversion is unavailable or fidelity matters.
+
+### Attachment as readable text
+GET /api/?section=attachment_content&pubId=<id>&evtCode=<code>&num=<n>[&format=markdown|text]
+
+Response:
+  {"pubId":..., "attachNum":..., "fileName":"...", "format":"markdown",
+   "contentStatus":"available|partial|unavailable|error",
+   "markdown"|"text":"...", "warnings":[...],
+   "retrievedAt":"<UTC ISO>", "sideEffects":["marked-as-read"]}
+
+contentStatus meaning:
+- available   : full text extracted (format=markdown adds ## headings for
+                large-font lines; lists and paragraphs preserved)
+- partial     : text extracted but may be garbled/incomplete (see warnings,
+                e.g. fonts without Unicode mapping) — fetch the original to verify
+- unavailable : scanned/encrypted/unsupported file — original only
+- error       : upstream or conversion failure
+
+WARNING — side effect: ClasseViva marks a circular as read whenever its body
+or an attachment is fetched. There is no way around it upstream; every
+affected response declares "sideEffects":["marked-as-read"]. Listing is safe.
+
+
+
+## Examples
+
+curl -X POST "https://school.brusegan.it/api/?action=login" \
+  -H "Content-Type: application/json" \
+  -d '{"uid":"S1234567X","pass":"secret"}'
+
+TOKEN=...
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://school.brusegan.it/api/?section=agenda&from=20261101&to=20261130"
+
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://school.brusegan.it/api/?section=grades"
+
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  "https://school.brusegan.it/api/?action=logout"
+
+## Error format
+
+{"error": "<message>"} with HTTP status 400/401/502.
+Upstream ClasseViva errors are forwarded with their status code and body.
+
+## Notes for agents
+
+- Always check HTTP status; never retry indefinitely on 401 — re-login first.
+- The API never sends joins, replies or signatures. The only upstream state
+  change is the unavoidable "marked-as-read" declared per response.
+- Data freshness is real-time; cache client-side if polling frequently.
