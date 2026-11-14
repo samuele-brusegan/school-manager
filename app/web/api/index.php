@@ -207,6 +207,24 @@ if ($section === 'noticeboard_item') {
         ]);
     }
     $item = $data['item'] ?? $data;
+
+    // allegati: l'endpoint read non sempre li restituisce -> lista noticeboard
+    $attachments = [];
+    if (is_array($item) && !empty($item['attachments']) && is_array($item['attachments'])) {
+        $attachments = $item['attachments'];
+    } else {
+        [$lStatus, $lResp] = cvvRequest('GET', "v1/students/$student/noticeboard", $cvvToken);
+        if ($lStatus >= 200 && $lStatus < 300) {
+            $list = json_decode($lResp, true);
+            foreach (($list['items'] ?? []) as $it) {
+                if ((string) ($it['pubId'] ?? '') === $pubId) {
+                    $attachments = $it['attachments'] ?? [];
+                    break;
+                }
+            }
+        }
+    }
+
     $body = is_array($item) ? (string) ($item['text'] ?? $item['cntBody'] ?? $item['body'] ?? '') : '';
     // strip HTML leggero mantenendo i newline
     $body = trim(str_replace(
@@ -217,14 +235,15 @@ if ($section === 'noticeboard_item') {
     respond(200, [
         'pubId' => (int) $pubId,
         'evtCode' => $evtCode,
-        'title' => (string) ($item['title'] ?? ''),
+        // upstream aggiunge il prefisso "<cntNum> - " (es. "125 - 125 Circ. - ...")
+        'title' => preg_replace('/^\d+\s*-\s*/', '', (string) ($item['title'] ?? '')),
         'body' => $body,
         // bodyStatus: il corpo non viene inventato dal titolo
         'bodyStatus' => $body !== '' ? 'available' : 'unavailable',
         'attachments' => array_values(array_map(fn($a) => [
             'attachNum' => (int) ($a['attachNum'] ?? $a['numOfFile'] ?? 0),
             'fileName' => (string) ($a['fileName'] ?? ''),
-        ], is_array($item['attachments'] ?? null) ? $item['attachments'] : [])),
+        ], $attachments)),
         'retrievedAt' => gmdate('c'),
         'sideEffects' => ['marked-as-read'],
     ]);
@@ -285,7 +304,10 @@ if ($section === 'attachment' || $section === 'attachment_content') {
         // documento originale, invariato
         http_response_code(200);
         header('Content-Type: ' . (str_contains($contentType, 'json') ? 'application/octet-stream' : $contentType));
-        header('Content-Disposition: attachment; filename="' . preg_replace('/[^A-Za-z0-9._ -]/', '_', $fileName) . '"');
+        // filename* (RFC 5987) conserva gli accenti; filename= resta ASCII di fallback
+        header('Content-Disposition: attachment; filename="'
+            . preg_replace('/[^A-Za-z0-9._ -]/', '_', $fileName)
+            . "\"; filename*=UTF-8''" . rawurlencode($fileName));
         header('Content-Length: ' . strlen($bytes));
         echo $bytes;
         exit;

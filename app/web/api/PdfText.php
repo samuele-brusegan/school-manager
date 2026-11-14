@@ -55,15 +55,24 @@ final class PdfText {
             $warnings[] = 'text extracted without Unicode font mapping: it may be garbled or out of order';
         }
 
-        $plain = self::buildText($events);
+        $lines = self::buildLines($events, self::bodySize($events));
+        $plain = self::buildText($lines);
         if (trim($plain) === '') {
             $w = ['no extractable text (likely a scanned PDF — OCR not supported)'];
             return new PdfExtractResult('unavailable', '', array_merge($w, $warnings));
         }
 
-        $status = ($streamsFailed || $mostlyUnmapped) ? 'partial' : 'available';
+        // layout multi-colonna: righe con salti orizzontali ampi sono sospette
+        $colgapLines = count(array_filter($lines, fn($l) => $l['colgap'] ?? false));
+        $textLines = count(array_filter($lines, fn($l) => ($l['text'] ?? '') !== ''));
+        $columnMixed = $colgapLines >= 2 && $colgapLines >= $textLines * 0.02;
+        if ($columnMixed) {
+            $warnings[] = "possible multi-column layout: $colgapLines line(s) may interleave text from different columns";
+        }
+
+        $status = ($streamsFailed || $mostlyUnmapped || $columnMixed) ? 'partial' : 'available';
         if ($format === 'markdown') {
-            return new PdfExtractResult($status, self::toMarkdown($events), $warnings);
+            return new PdfExtractResult($status, self::toMarkdown($lines), $warnings);
         }
         return new PdfExtractResult($status, $plain, $warnings);
     }
@@ -450,12 +459,14 @@ final class PdfText {
 
         $out = [];
         foreach ($lines as $line) {
-            if (isset($line['page'])) { $out[] = ['text' => '', 'size' => 0, 'heading' => false]; continue; }
+            if (isset($line['page'])) { $out[] = ['text' => '', 'size' => 0, 'heading' => false, 'colgap' => false]; continue; }
             usort($line['frags'], fn($a, $b) => $a['x'] <=> $b['x']);
-            $text = ''; $endX = null; $maxSize = 0.0;
+            $text = ''; $endX = null; $maxSize = 0.0; $colgap = false;
             foreach ($line['frags'] as $f) {
                 if ($endX !== null) {
                     $gap = $f['x'] - $endX;
+                    // salto orizzontale ampio = probabile miscuglio di colonne
+                    if ($gap > max(30, ($f['size'] ?: $line['size']) * 3)) $colgap = true;
                     $threshold = max(1.0, ($f['size'] ?: $line['size']) * 0.14);
                     if ($gap > $threshold && $text !== '' && !str_ends_with($text, ' ')) {
                         $text .= ' ';
@@ -468,7 +479,7 @@ final class PdfText {
             }
             $text = trim(preg_replace('/[ \t]+/', ' ', $text));
             if ($text === '') continue;
-            $out[] = ['text' => $text, 'size' => $line['size'], 'heading' => false];
+            $out[] = ['text' => $text, 'size' => $line['size'], 'heading' => false, 'colgap' => $colgap];
         }
         // heading = riga con font significativamente più grande del corpo
         foreach ($out as &$l) {
@@ -490,11 +501,8 @@ final class PdfText {
         return (float) array_key_first($sizes);
     }
 
-    private static function buildText(array $events): string {
-        $lines = array_map(
-            fn($l) => $l['text'],
-            self::buildLines($events, self::bodySize($events))
-        );
+    private static function buildText(array $lines): string {
+        $lines = array_map(fn($l) => $l['text'], $lines);
         // collassa righe vuote consecutive
         $out = [];
         foreach ($lines as $l) {
@@ -504,8 +512,7 @@ final class PdfText {
         return trim(implode("\n", $out));
     }
 
-    private static function toMarkdown(array $events): string {
-        $lines = self::buildLines($events, self::bodySize($events));
+    private static function toMarkdown(array $lines): string {
         $out = [];
         foreach ($lines as $l) {
             if ($l['text'] === '') { $out[] = ''; continue; }
