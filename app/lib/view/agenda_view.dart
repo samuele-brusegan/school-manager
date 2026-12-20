@@ -6,6 +6,7 @@ import '../controller/timetable_controller.dart';
 import '../model/contracts/classviva_data_gateway.dart';
 import '../model/entities/classviva_record.dart';
 import '../model/entities/lesson.dart';
+import '../model/entities/period_time.dart';
 import '../model/entities/study_task.dart';
 import '../model/entities/subject.dart';
 import '../model/entities/timetable.dart';
@@ -46,6 +47,169 @@ const schoolTestKeywords = [
 bool hasSchoolKeywordText(String text) {
   final normalized = text.toLowerCase();
   return schoolTestKeywords.any(normalized.contains);
+}
+
+/// Alcuni docenti inseriscono l'orario "a memoria" (es. 12:00 quando la
+/// campanella è 12:05). Gli eventi del registro rappresentano la lezione,
+/// non un appuntamento con una durata precisa: individuato lo slot da
+/// inizio/fine indicati, il blocco occupa esattamente le campanelle
+/// configurate. La tolleranza resta stretta per non spostare impegni messi
+/// intenzionalmente durante ricreazioni o ore diverse.
+(int, int?) snapAgendaTimeToPeriods(
+    int beginMinute, int? endMinute, List<PeriodTime> periods) {
+  const toleranceMinutes = 5;
+  if (periods.isEmpty) return (beginMinute, endMinute);
+  final sorted = [...periods]
+    ..sort((a, b) => a.startMinute.compareTo(b.startMinute));
+
+  int? nearestIndex(int minute, int Function(PeriodTime) boundary) {
+    int? result;
+    var bestDistance = toleranceMinutes + 1;
+    for (var index = 0; index < sorted.length; index++) {
+      final distance = (boundary(sorted[index]) - minute).abs();
+      if (distance <= toleranceMinutes && distance < bestDistance) {
+        bestDistance = distance;
+        result = index;
+      }
+    }
+    return result;
+  }
+
+  int? containingIndex(int minute) {
+    for (var index = 0; index < sorted.length; index++) {
+      final period = sorted[index];
+      if (minute >= period.startMinute && minute < period.endMinute) {
+        return index;
+      }
+    }
+    return null;
+  }
+
+  // Vicino alla campanella successiva vince l'aggancio rispetto allo slot
+  // precedente: è proprio il caso dell'orario arrotondato dal docente.
+  final startIndex = nearestIndex(
+          beginMinute, (period) => period.startMinute) ??
+      containingIndex(beginMinute);
+  if (startIndex == null) return (beginMinute, endMinute);
+
+  var endIndex = startIndex;
+  if (endMinute != null) {
+    endIndex = nearestIndex(endMinute, (period) => period.endMinute) ??
+        containingIndex(endMinute - 1) ??
+        startIndex;
+  }
+  if (endIndex < startIndex) endIndex = startIndex;
+  return (sorted[startIndex].startMinute, sorted[endIndex].endMinute);
+}
+
+(int, int?) snapAgendaRecordToPeriods(
+  ClassVivaRecord record,
+  int beginMinute,
+  int? endMinute,
+  List<PeriodTime> periods, {
+  List<ClassVivaRecord> lessonRecords = const [],
+}) {
+  if (periods.isEmpty) return (beginMinute, endMinute);
+  final sorted = [...periods]
+    ..sort((a, b) => a.startMinute.compareTo(b.startMinute));
+  final isAllDay = beginMinute == 0 && (endMinute ?? 0) >= 1430;
+  if (!isAllDay) {
+    final periodNumber = _integerValue(record.values['evtHPos']);
+    final duration = _integerValue(record.values['evtDuration']) ?? 1;
+    if (periodNumber != null && periodNumber > 0 && duration > 0) {
+      final byNumber = {for (final period in sorted) period.number: period};
+      final first = byNumber[periodNumber];
+      if (first != null) {
+        final lastNumber = periodNumber + duration - 1;
+        var last = byNumber[lastNumber] ?? first;
+        if (byNumber[lastNumber] == null) {
+          final numbers = byNumber.keys.toList()..sort();
+          for (final number in numbers) {
+            if (number >= periodNumber && number < lastNumber) {
+              last = byNumber[number]!;
+            }
+          }
+        }
+        return (first.startMinute, last.endMinute);
+      }
+    }
+  }
+  final snapped = snapAgendaTimeToPeriods(beginMinute, endMinute, sorted);
+  if (lessonRecords.isEmpty) return snapped;
+  final startIndex =
+      sorted.indexWhere((period) => period.startMinute == snapped.$1);
+  if (startIndex < 0) return snapped;
+  final startNumber = sorted[startIndex].number;
+  final coveredPeriods = <int>{};
+  for (final lesson in lessonRecords) {
+    if (!_sameCalendarDate(record.date, lesson.date) ||
+        !_recordsMayReferToSameLesson(record, lesson)) {
+      continue;
+    }
+    final position = _integerValue(lesson.values['evtHPos']);
+    final duration = _integerValue(lesson.values['evtDuration']) ?? 1;
+    if (position == null || position < 1 || duration < 1) continue;
+    for (var number = position;
+        number < position + duration;
+        number++) {
+      coveredPeriods.add(number);
+    }
+  }
+  if (!coveredPeriods.contains(startNumber)) return snapped;
+  final byNumber = {for (final period in sorted) period.number: period};
+  var endNumber = startNumber;
+  while (coveredPeriods.contains(endNumber + 1) &&
+      byNumber.containsKey(endNumber + 1)) {
+    endNumber++;
+  }
+  return (sorted[startIndex].startMinute, byNumber[endNumber]!.endMinute);
+}
+
+bool _sameCalendarDate(DateTime? first, DateTime? second) {
+  if (first == null || second == null) return true;
+  return first.year == second.year &&
+      first.month == second.month &&
+      first.day == second.day;
+}
+
+bool _recordsMayReferToSameLesson(
+    ClassVivaRecord event, ClassVivaRecord lesson) {
+  final eventSubjectId = _identifierValue(event.values['subjectId']);
+  final lessonSubjectId = _identifierValue(lesson.values['subjectId']);
+  if (eventSubjectId != null && lessonSubjectId != null) {
+    if (eventSubjectId != lessonSubjectId) return false;
+    return true;
+  }
+  final eventSubject = _normalizedText(event.subjectName ?? event.title);
+  final lessonSubject = _normalizedText(lesson.subjectName ?? lesson.title);
+  if (eventSubject != null &&
+      lessonSubject != null &&
+      eventSubject == lessonSubject) {
+    return true;
+  }
+  final eventTeacher = event.teacherName;
+  final lessonTeacher = lesson.teacherName;
+  return eventTeacher != null &&
+      lessonTeacher != null &&
+      teacherNamesMatch(eventTeacher, lessonTeacher);
+}
+
+String? _identifierValue(Object? value) {
+  final text = value?.toString().trim() ?? '';
+  if (text.isEmpty) return null;
+  final number = int.tryParse(text);
+  return number?.toString() ?? text.toLowerCase();
+}
+
+String? _normalizedText(String value) {
+  final text = value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  return text.isEmpty ? null : text;
+}
+
+int? _integerValue(Object? value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  return int.tryParse(value?.toString() ?? '');
 }
 
 /// Confronta due nomi di docente ignorando maiuscole e l'ordine delle
@@ -256,31 +420,17 @@ class _AgendaViewState extends State<AgendaView> {
     final flags = widget.controller.testFlags;
     final tasks = widget.controller.tasks
         .map((task) => _AgendaEntry.fromTask(task, matcher, flags));
-    bool hasLessonArgument(ClassVivaRecord record) =>
-        record.values['lessonArg']?.toString().trim().isNotEmpty ?? false;
-    // Il registro scrive due righe per la stessa ora quando c'è un
-    // docente in compresenza (LSF0 + LSC0): a parità di ora, materia e
-    // argomento si mostra una sola voce.
-    final seenLessons = <String>{};
-    bool isDuplicateLesson(ClassVivaRecord record) {
-      final key = '${record.date}|${record.values['evtHPos']}|'
-          '${record.values['subjectId']}|'
-          '${record.values['lessonArg']?.toString().trim()}';
-      return !seenLessons.add(key);
-    }
-
     final recordRows = [
       ...widget.controller.records[ClassVivaSection.agenda] ??
           const <ClassVivaRecord>[],
       ...widget.controller.records[ClassVivaSection.grades] ??
           const <ClassVivaRecord>[],
-      ...(widget.controller.records[ClassVivaSection.lessons] ??
-              const <ClassVivaRecord>[])
-          .where(hasLessonArgument)
-          .where((record) => !isDuplicateLesson(record)),
     ];
+    final lessonRecords = widget.controller.records[ClassVivaSection.lessons] ??
+        const <ClassVivaRecord>[];
     final records = recordRows.map((record) => _AgendaEntry.fromRecord(
-        record, matcher, flags, widget.timetableController));
+        record, matcher, flags, widget.timetableController,
+        lessonRecords: lessonRecords));
     return [...tasks, ...records]..sort((a, b) {
         final dateOrder = (a.date ?? DateTime(9999))
             .compareTo(b.date ?? DateTime(9999));
@@ -427,19 +577,14 @@ class _AgendaViewState extends State<AgendaView> {
   Widget _listView(List<_AgendaEntry> entries) {
     final tasks = entries.where((entry) => entry.task != null).toList();
     final grades = entries.where((entry) => entry.isGrade).toList();
-    final lessonMessages =
-        entries.where((entry) => entry.isLessonMessage).toList();
     final events = entries
-        .where((entry) =>
-            entry.record != null && !entry.isGrade && !entry.isLessonMessage)
+        .where((entry) => entry.record != null && !entry.isGrade)
         .toList();
-    final hasRemoteEntries =
-        grades.isNotEmpty || lessonMessages.isNotEmpty || events.isNotEmpty;
+    final hasRemoteEntries = grades.isNotEmpty || events.isNotEmpty;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        const Text(
-            'Compiti, voti, eventi e argomenti delle lezioni in un’unica agenda.'),
+        const Text('Compiti, voti ed eventi in un’unica agenda.'),
         const SizedBox(height: 16),
         _sectionHeader('Compiti personali'),
         if (tasks.isEmpty)
@@ -460,11 +605,6 @@ class _AgendaViewState extends State<AgendaView> {
           const SizedBox(height: 16),
           _sectionHeader('Eventi ClasseViva'),
           ...events.map(_entryTile),
-        ],
-        if (lessonMessages.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          _sectionHeader('Argomenti delle lezioni'),
-          ...lessonMessages.map(_entryTile),
         ],
       ],
     );
@@ -1226,9 +1366,7 @@ class _AgendaViewState extends State<AgendaView> {
             : Icon(
                 entry.isTest
                     ? Icons.assignment_late_outlined
-                    : entry.isLessonMessage
-                        ? Icons.menu_book_outlined
-                        : Icons.event_note_outlined,
+                    : Icons.event_note_outlined,
                 size: 20),
       ),
       title: Text(entry.displayTitle,
@@ -1275,8 +1413,8 @@ class _AgendaEntry {
     this.record,
     this.subject,
     this.testOverride,
-    this.lessonBeginMinute,
-    this.lessonEndMinute,
+    this.snappedBeginMinute,
+    this.snappedEndMinute,
   });
 
   factory _AgendaEntry.fromTask(
@@ -1291,14 +1429,25 @@ class _AgendaEntry {
       ClassVivaRecord record,
       SubjectMatcher matcher,
       Map<String, bool> flags,
-      TimetableController timetableController) {
-    final lessonTime = _lessonMinutes(record, timetableController);
+      TimetableController timetableController,
+      {List<ClassVivaRecord> lessonRecords = const []}) {
+    final begin = record.begin;
+    final end = record.end;
+    final snappedTime = begin == null
+        ? null
+        : snapAgendaRecordToPeriods(
+            record,
+            begin.hour * 60 + begin.minute,
+            end == null ? null : end.hour * 60 + end.minute,
+            timetableController.periodsForWeekday(begin.weekday),
+            lessonRecords: lessonRecords,
+          );
     return _AgendaEntry._(
       record: record,
       subject: _matchSubject(record, matcher, timetableController.timetable),
       testOverride: flags[record.id],
-      lessonBeginMinute: lessonTime?.$1,
-      lessonEndMinute: lessonTime?.$2,
+      snappedBeginMinute: snappedTime?.$1,
+      snappedEndMinute: snappedTime?.$2,
     );
   }
 
@@ -1309,25 +1458,6 @@ class _AgendaEntry {
           Timetable? timetable) =>
       matchRecordSubject(record, matcher, timetable);
 
-  static (int, int)? _lessonMinutes(
-      ClassVivaRecord record, TimetableController timetableController) {
-    if (record.section != ClassVivaSection.lessons.name) return null;
-    final date = record.date;
-    final periodNumber = int.tryParse('${record.values['evtHPos'] ?? ''}');
-    if (date == null || periodNumber == null) return null;
-    final duration = int.tryParse('${record.values['evtDuration'] ?? ''}') ?? 1;
-    final periods = timetableController.periodsForWeekday(date.weekday);
-    final endPeriodNumber = periodNumber + duration.clamp(1, 20) - 1;
-    int? startMinute;
-    int? endMinute;
-    for (final period in periods) {
-      if (period.number == periodNumber) startMinute = period.startMinute;
-      if (period.number == endPeriodNumber) endMinute = period.endMinute;
-    }
-    if (startMinute == null || endMinute == null) return null;
-    return (startMinute, endMinute);
-  }
-
   final StudyTask? task;
   final ClassVivaRecord? record;
 
@@ -1336,8 +1466,8 @@ class _AgendaEntry {
 
   /// Materia locale associata tramite [SubjectMatcher] (colori e ID).
   final Subject? subject;
-  final int? lessonBeginMinute;
-  final int? lessonEndMinute;
+  final int? snappedBeginMinute;
+  final int? snappedEndMinute;
 
   /// Giorno di calendario: per gli eventi con orario si usa l'inizio
   /// convertito in locale (evtDate in cache può essere il giorno UTC).
@@ -1353,7 +1483,6 @@ class _AgendaEntry {
   String get title => task?.title ?? record?.title ?? '';
 
   bool get isGrade => record?.section == ClassVivaSection.grades.name;
-  bool get isLessonMessage => record?.section == ClassVivaSection.lessons.name;
 
   String? get gradeDisplay {
     if (!isGrade) return null;
@@ -1421,7 +1550,6 @@ class _AgendaEntry {
 
   String get contentLabel {
     if (isGrade) return 'Note sulla valutazione';
-    if (isLessonMessage) return 'Argomento della lezione';
     return 'Contenuto';
   }
 
@@ -1454,11 +1582,12 @@ class _AgendaEntry {
 
   int? get beginMinute => task != null
       ? task!.startMinute
-      : lessonBeginMinute ??
-          (_begin == null ? null : _begin!.hour * 60 + _begin!.minute);
+      : _begin == null
+          ? null
+          : snappedBeginMinute ?? (_begin!.hour * 60 + _begin!.minute);
   int? get endMinute => task != null
       ? task!.endMinute
-      : lessonEndMinute ??
+      : snappedEndMinute ??
           (_end == null ? null : _end!.hour * 60 + _end!.minute);
 
   /// ClasseViva marca gli eventi giornalieri come 00:00–23:59:
