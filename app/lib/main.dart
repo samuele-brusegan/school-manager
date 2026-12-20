@@ -52,7 +52,15 @@ Future<void> main() async {
             configuredClassVivaApi.isEmpty
                 ? (kReleaseMode
                     ? Uri.base.resolve('/classeviva/rest/').toString()
-                    : 'http://127.0.0.1:8787/rest/')
+                    // In debug il proxy gira sulla stessa macchina che
+                    // serve l'app: si riusa l'host della pagina, così
+                    // funziona sia da localhost sia dalla rete locale.
+                    : Uri(
+                        scheme: Uri.base.scheme,
+                        host: Uri.base.host,
+                        port: 8787,
+                        path: '/rest/',
+                      ).toString())
                 : configuredClassVivaApi,
           )
         : null,

@@ -3,13 +3,21 @@ import 'dart:io';
 
 const _upstreamHost = 'web.spaggiari.eu';
 const _upstreamUserAgent = 'CVVS/std/4.1.7 Android/10';
-final _allowedOrigin = RegExp(r'^https?://(localhost|127\.0\.0\.1)(:\d+)?$');
-const _allowedHeaders = 'content-type, z-dev-apikey, z-auth-token';
+// Origini accettate: loopback, reti private LAN e hostname locali a
+// etichetta singola (es. il nome della macchina), così l'app web di
+// debug funziona anche quando la si apre da un altro dispositivo di casa.
+final _allowedOrigin = RegExp(
+  '^https?://(localhost|127\\.\\d+\\.\\d+\\.\\d+|'
+  '10\\.\\d+\\.\\d+\\.\\d+|192\\.168\\.\\d+\\.\\d+|'
+  '172\\.(1[6-9]|2\\d|3[01])\\.\\d+\\.\\d+|'
+  '[a-zA-Z0-9-]+(\\.local)?)(:\\d+)?\$',
+);
+const _allowedHeaders = 'content-type, user-agent, z-dev-apikey, z-auth-token';
 
 Future<void> main() async {
   final port =
       int.tryParse(Platform.environment['CLASSVIVA_PROXY_PORT'] ?? '') ?? 8787;
-  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+  final server = await HttpServer.bind(InternetAddress.anyIPv4, port);
   final upstreamClient = HttpClient()
     ..connectionTimeout = const Duration(seconds: 15);
   server.listen((request) => unawaited(_handle(request, upstreamClient)));
