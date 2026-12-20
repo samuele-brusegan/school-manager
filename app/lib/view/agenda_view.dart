@@ -256,10 +256,31 @@ class _AgendaViewState extends State<AgendaView> {
     final flags = widget.controller.testFlags;
     final tasks = widget.controller.tasks
         .map((task) => _AgendaEntry.fromTask(task, matcher, flags));
-    final records = (widget.controller.records[ClassVivaSection.agenda] ??
-            const <ClassVivaRecord>[])
-        .map((record) => _AgendaEntry.fromRecord(
-            record, matcher, flags, widget.timetableController.timetable));
+    bool hasLessonArgument(ClassVivaRecord record) =>
+        record.values['lessonArg']?.toString().trim().isNotEmpty ?? false;
+    // Il registro scrive due righe per la stessa ora quando c'è un
+    // docente in compresenza (LSF0 + LSC0): a parità di ora, materia e
+    // argomento si mostra una sola voce.
+    final seenLessons = <String>{};
+    bool isDuplicateLesson(ClassVivaRecord record) {
+      final key = '${record.date}|${record.values['evtHPos']}|'
+          '${record.values['subjectId']}|'
+          '${record.values['lessonArg']?.toString().trim()}';
+      return !seenLessons.add(key);
+    }
+
+    final recordRows = [
+      ...widget.controller.records[ClassVivaSection.agenda] ??
+          const <ClassVivaRecord>[],
+      ...widget.controller.records[ClassVivaSection.grades] ??
+          const <ClassVivaRecord>[],
+      ...(widget.controller.records[ClassVivaSection.lessons] ??
+              const <ClassVivaRecord>[])
+          .where(hasLessonArgument)
+          .where((record) => !isDuplicateLesson(record)),
+    ];
+    final records = recordRows.map((record) => _AgendaEntry.fromRecord(
+        record, matcher, flags, widget.timetableController));
     return [...tasks, ...records]..sort((a, b) {
         final dateOrder = (a.date ?? DateTime(9999))
             .compareTo(b.date ?? DateTime(9999));
@@ -405,25 +426,46 @@ class _AgendaViewState extends State<AgendaView> {
 
   Widget _listView(List<_AgendaEntry> entries) {
     final tasks = entries.where((entry) => entry.task != null).toList();
-    final records = entries.where((entry) => entry.record != null).toList();
+    final grades = entries.where((entry) => entry.isGrade).toList();
+    final lessonMessages =
+        entries.where((entry) => entry.isLessonMessage).toList();
+    final events = entries
+        .where((entry) =>
+            entry.record != null && !entry.isGrade && !entry.isLessonMessage)
+        .toList();
+    final hasRemoteEntries =
+        grades.isNotEmpty || lessonMessages.isNotEmpty || events.isNotEmpty;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
         const Text(
-            'Eventi ClasseViva e compiti personali, raccolti in un’unica lista.'),
+            'Compiti, voti, eventi e argomenti delle lezioni in un’unica agenda.'),
         const SizedBox(height: 16),
         _sectionHeader('Compiti personali'),
         if (tasks.isEmpty)
           const _AgendaEmpty('Aggiungi un compito per iniziare.')
         else
           ...tasks.map(_entryTile),
-        const SizedBox(height: 16),
-        _sectionHeader('Eventi ClasseViva'),
-        if (records.isEmpty)
+        if (!hasRemoteEntries) ...[
+          const SizedBox(height: 16),
           _AgendaEmpty(widget.controller.errors[ClassVivaSection.agenda] ??
-              'Nessun evento caricato. Collega o aggiorna ClasseViva dal Registro.')
-        else
-          ...records.map(_entryTile),
+              'Nessun evento caricato. Collega o aggiorna ClasseViva dal Registro.'),
+        ],
+        if (grades.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _sectionHeader('Voti'),
+          ...grades.map(_entryTile),
+        ],
+        if (events.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _sectionHeader('Eventi ClasseViva'),
+          ...events.map(_entryTile),
+        ],
+        if (lessonMessages.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _sectionHeader('Argomenti delle lezioni'),
+          ...lessonMessages.map(_entryTile),
+        ],
       ],
     );
   }
@@ -704,7 +746,7 @@ class _AgendaViewState extends State<AgendaView> {
                         entry.teacherName != null;
                     final body = _entryBody(entry);
                     final showBody =
-                        body != null && box.maxHeight >= (showTeacher ? 52 : 34);
+                        body != null && box.maxHeight >= (showTeacher ? 46 : 30);
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -769,7 +811,7 @@ class _AgendaViewState extends State<AgendaView> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: Text(entry.title),
+          title: Text(entry.displayTitle),
           content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -792,12 +834,16 @@ class _AgendaViewState extends State<AgendaView> {
                   entry.teacherName!),
             if (when.isNotEmpty)
               _detailRow(context, Icons.schedule_outlined, 'Quando', when),
+            if (entry.gradeDetail case final gradeDetail?)
+              _detailRow(context, Icons.grade_outlined, 'Voto', gradeDetail),
+            if (entry.record?.typeLabel case final typeLabel?)
+              _detailRow(context, Icons.label_outline, 'Tipo', typeLabel),
             if (entry.content != null && entry.content != entry.title) ...[
               const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
-                    child: Text('Contenuto',
+                    child: Text(entry.contentLabel,
                         style: Theme.of(context).textTheme.labelLarge),
                   ),
                   if (urlPattern.hasMatch(entry.content!))
@@ -824,6 +870,13 @@ class _AgendaViewState extends State<AgendaView> {
                   ),
                 ),
               ),
+            ],
+            if (entry.teacherMessage case final teacherMessage?) ...[
+              const SizedBox(height: 12),
+              Text('Messaggio del docente',
+                  style: Theme.of(context).textTheme.labelLarge),
+              const SizedBox(height: 4),
+              LinkedText(teacherMessage, compact: _compactLinks),
             ],
             if (widget.themeController.debugMode) ...[
               const Divider(height: 20),
@@ -1062,7 +1115,7 @@ class _AgendaViewState extends State<AgendaView> {
                     : null,
               ),
               child: Text(
-                entry.title,
+                entry.displayTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context)
@@ -1165,13 +1218,20 @@ class _AgendaViewState extends State<AgendaView> {
         foregroundColor: entry.subject != null
             ? _contrastForeground(Color(entry.subject!.colorValue))
             : null,
-        child: Icon(
-            entry.isTest
-                ? Icons.assignment_late_outlined
-                : Icons.event_note_outlined,
-            size: 20),
+        child: entry.isGrade && entry.gradeDisplay != null
+            ? Text(entry.gradeDisplay!,
+                maxLines: 1,
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w700))
+            : Icon(
+                entry.isTest
+                    ? Icons.assignment_late_outlined
+                    : entry.isLessonMessage
+                        ? Icons.menu_book_outlined
+                        : Icons.event_note_outlined,
+                size: 20),
       ),
-      title: Text(entry.title,
+      title: Text(entry.displayTitle,
           maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1210,25 +1270,37 @@ class _AgendaViewState extends State<AgendaView> {
 }
 
 class _AgendaEntry {
-  const _AgendaEntry._({this.task, this.record, this.subject, this.testOverride});
+  const _AgendaEntry._({
+    this.task,
+    this.record,
+    this.subject,
+    this.testOverride,
+    this.lessonBeginMinute,
+    this.lessonEndMinute,
+  });
 
-  factory _AgendaEntry.fromTask(StudyTask task, SubjectMatcher matcher,
-          Map<String, bool> flags) =>
+  factory _AgendaEntry.fromTask(
+          StudyTask task, SubjectMatcher matcher, Map<String, bool> flags) =>
       _AgendaEntry._(
         task: task,
-        subject:
-            task.subject.isEmpty ? null : matcher.match(task.subject),
+        subject: task.subject.isEmpty ? null : matcher.match(task.subject),
         testOverride: flags[task.id],
       );
 
-  factory _AgendaEntry.fromRecord(ClassVivaRecord record,
-          SubjectMatcher matcher, Map<String, bool> flags,
-          Timetable? timetable) =>
-      _AgendaEntry._(
-        record: record,
-        subject: _matchSubject(record, matcher, timetable),
-        testOverride: flags[record.id],
-      );
+  factory _AgendaEntry.fromRecord(
+      ClassVivaRecord record,
+      SubjectMatcher matcher,
+      Map<String, bool> flags,
+      TimetableController timetableController) {
+    final lessonTime = _lessonMinutes(record, timetableController);
+    return _AgendaEntry._(
+      record: record,
+      subject: _matchSubject(record, matcher, timetableController.timetable),
+      testOverride: flags[record.id],
+      lessonBeginMinute: lessonTime?.$1,
+      lessonEndMinute: lessonTime?.$2,
+    );
+  }
 
   /// Risoluzione materia: nome remoto, poi ID remoto, titolo
   /// (es. "Verifica su dart" contiene "Dart"), e infine si indovina
@@ -1236,6 +1308,25 @@ class _AgendaEntry {
   static Subject? _matchSubject(ClassVivaRecord record, SubjectMatcher matcher,
           Timetable? timetable) =>
       matchRecordSubject(record, matcher, timetable);
+
+  static (int, int)? _lessonMinutes(
+      ClassVivaRecord record, TimetableController timetableController) {
+    if (record.section != ClassVivaSection.lessons.name) return null;
+    final date = record.date;
+    final periodNumber = int.tryParse('${record.values['evtHPos'] ?? ''}');
+    if (date == null || periodNumber == null) return null;
+    final duration = int.tryParse('${record.values['evtDuration'] ?? ''}') ?? 1;
+    final periods = timetableController.periodsForWeekday(date.weekday);
+    final endPeriodNumber = periodNumber + duration.clamp(1, 20) - 1;
+    int? startMinute;
+    int? endMinute;
+    for (final period in periods) {
+      if (period.number == periodNumber) startMinute = period.startMinute;
+      if (period.number == endPeriodNumber) endMinute = period.endMinute;
+    }
+    if (startMinute == null || endMinute == null) return null;
+    return (startMinute, endMinute);
+  }
 
   final StudyTask? task;
   final ClassVivaRecord? record;
@@ -1245,6 +1336,8 @@ class _AgendaEntry {
 
   /// Materia locale associata tramite [SubjectMatcher] (colori e ID).
   final Subject? subject;
+  final int? lessonBeginMinute;
+  final int? lessonEndMinute;
 
   /// Giorno di calendario: per gli eventi con orario si usa l'inizio
   /// convertito in locale (evtDate in cache può essere il giorno UTC).
@@ -1256,7 +1349,55 @@ class _AgendaEntry {
     }
     return record?.date;
   }
+
   String get title => task?.title ?? record?.title ?? '';
+
+  bool get isGrade => record?.section == ClassVivaSection.grades.name;
+  bool get isLessonMessage => record?.section == ClassVivaSection.lessons.name;
+
+  String? get gradeDisplay {
+    if (!isGrade) return null;
+    return _firstRecordValue(const [
+      'displayValue',
+      'decimalValue',
+      'gradeValue',
+      'vote',
+      'value',
+      'evtValue',
+    ]);
+  }
+
+  double? get gradeValue {
+    final raw = gradeDisplay;
+    if (raw == null) return null;
+    return double.tryParse(raw.replaceAll(',', '.'));
+  }
+
+  String? get gradeDetail {
+    if (!isGrade) return null;
+    final parts = [
+      if (gradeDisplay case final grade?) grade,
+      if (_firstRecordValue(const ['componentDesc']) case final component?)
+        component,
+      if (_firstRecordValue(const ['periodDesc', 'periodLabel'])
+          case final period?)
+        period,
+      if (record?.values['canceled'] == true) 'annullato',
+      if (record?.values['noAverage'] == true) 'fuori media',
+    ];
+    return parts.isEmpty ? null : parts.join(' • ');
+  }
+
+  String? get teacherMessage => record?.teacherMessage;
+
+  String get displayTitle {
+    if (!isGrade) return title;
+    final grade = gradeDisplay;
+    final subject = displaySubject;
+    if (grade != null && subject.isNotEmpty) return '$grade · $subject';
+    if (grade != null) return 'Voto $grade';
+    return subject.isNotEmpty ? 'Valutazione · $subject' : 'Valutazione';
+  }
 
   /// Nome della materia da mostrare: quella locale se mappata, altrimenti
   /// il nome remoto di ClasseViva.
@@ -1264,32 +1405,61 @@ class _AgendaEntry {
       subject?.name ?? record?.subjectName ?? task?.subject ?? '';
 
   /// Testo principale del blocco: la materia se presente, altrimenti il titolo.
-  String get label =>
-      displaySubject.isNotEmpty ? displaySubject : title;
+  String get label => displaySubject.isNotEmpty ? displaySubject : title;
 
   /// Testo nei blocchi compatti (vista settimana): solo il contenuto
   /// dell'evento, non la materia.
   String get compactLabel {
+    if (isGrade) {
+      final grade = gradeDisplay;
+      final label = grade == null ? 'Valutazione' : 'Voto $grade';
+      return record?.values['canceled'] == true ? '$label (annullato)' : label;
+    }
     final text = content?.trim();
     return text != null && text.isNotEmpty ? text : title;
   }
 
+  String get contentLabel {
+    if (isGrade) return 'Note sulla valutazione';
+    if (isLessonMessage) return 'Argomento della lezione';
+    return 'Contenuto';
+  }
+
   String? get teacherName => record?.teacherName;
-  String? get content => record?.content ?? record?.subtitle;
+
+  String? get content {
+    if (isGrade) {
+      return _firstRecordValue(const [
+        'notesForFamily',
+        'notes',
+        'noteText',
+        'comment',
+      ]);
+    }
+    return record?.content ?? record?.subtitle;
+  }
+
+  String? _firstRecordValue(List<String> keys) {
+    final values = record?.values;
+    if (values == null) return null;
+    for (final key in keys) {
+      final value = values[key]?.toString().trim();
+      if (value != null && value.isNotEmpty) return value;
+    }
+    return null;
+  }
 
   DateTime? get _begin => record?.begin;
   DateTime? get _end => record?.end;
 
   int? get beginMinute => task != null
       ? task!.startMinute
-      : _begin == null
-          ? null
-          : _begin!.hour * 60 + _begin!.minute;
+      : lessonBeginMinute ??
+          (_begin == null ? null : _begin!.hour * 60 + _begin!.minute);
   int? get endMinute => task != null
       ? task!.endMinute
-      : _end == null
-          ? null
-          : _end!.hour * 60 + _end!.minute;
+      : lessonEndMinute ??
+          (_end == null ? null : _end!.hour * 60 + _end!.minute);
 
   /// ClasseViva marca gli eventi giornalieri come 00:00–23:59:
   /// vanno nella striscia "tutto il giorno", non nella griglia oraria.

@@ -184,6 +184,7 @@ class ClassVivaRestGateway implements ClassVivaGateway, ClassVivaDataGateway {
         : '';
     final path = switch (section) {
       ClassVivaSection.agenda => 'v1/students/$student/agenda/all$rangePath',
+      ClassVivaSection.lessons => 'v1/students/$student/lessons$rangePath',
       ClassVivaSection.grades => 'v1/students/$student/grades',
       ClassVivaSection.attendance =>
         'v1/students/$student/absences/details$rangePath',
@@ -549,6 +550,9 @@ class ClassVivaRestGateway implements ClassVivaGateway, ClassVivaDataGateway {
       'ABP0' => 'Presente fuori aula',
       'AGHW' || 'NEWDC' => 'Compiti',
       'AGNT' => 'Agenda',
+      'LSF0' => 'Lezione',
+      'LSS0' => 'Sostegno',
+      'GRV0' => 'Valutazione',
       _ => null,
     };
     final title = first(const [
@@ -579,6 +583,7 @@ class ClassVivaRestGateway implements ClassVivaGateway, ClassVivaDataGateway {
     // titolo (es. nelle note, dove evtText diventa il titolo).
     final subtitle = first(const [
           'evtText',
+          'lessonArg',
           'description',
           'displayValue',
           'decimalValue',
@@ -688,6 +693,7 @@ class ClassVivaRestGateway implements ClassVivaGateway, ClassVivaDataGateway {
 
   String _sectionLabel(ClassVivaSection section) => switch (section) {
         ClassVivaSection.agenda => 'Impegno',
+        ClassVivaSection.lessons => 'Lezione',
         ClassVivaSection.grades => 'Valutazione',
         ClassVivaSection.attendance => 'Presenza',
         ClassVivaSection.notes => 'Nota',

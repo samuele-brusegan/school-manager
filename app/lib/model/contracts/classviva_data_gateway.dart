@@ -4,6 +4,7 @@ import '../entities/classviva_record.dart';
 
 enum ClassVivaSection {
   agenda,
+  lessons,
   grades,
   attendance,
   notes,

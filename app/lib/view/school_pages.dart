@@ -2914,6 +2914,7 @@ double? _gradeValue(ClassVivaRecord record) {
 
 String _sectionTitle(ClassVivaSection section) => switch (section) {
       ClassVivaSection.agenda => 'Agenda',
+      ClassVivaSection.lessons => 'Lezioni',
       ClassVivaSection.grades => 'Voti',
       ClassVivaSection.attendance => 'Assenze, ritardi e uscite',
       ClassVivaSection.notes => 'Note',

@@ -129,11 +129,13 @@ class SchoolDataController extends ChangeNotifier {
       // anche gli eventi/compiti dei giorni passati restano consultabili.
       final start = switch (section) {
         ClassVivaSection.agenda ||
+        ClassVivaSection.lessons ||
         ClassVivaSection.attendance =>
           DateTime(schoolYearEnd.year - 1, 9, 1),
         _ => null,
       };
-      final end = section == ClassVivaSection.agenda
+      final end = section == ClassVivaSection.agenda ||
+              section == ClassVivaSection.lessons
           ? schoolYearEnd
           : section == ClassVivaSection.attendance
               ? now

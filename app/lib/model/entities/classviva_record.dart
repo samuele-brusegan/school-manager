@@ -32,11 +32,61 @@ class ClassVivaRecord {
   /// Testo libero dell'evento (contenuto della verifica, dei compiti, ecc.).
   String? get content => _firstValue(const [
         'evtText',
+        'lessonArg',
         'notes',
         'noteText',
         'description',
         'homeworkDesc',
+        'notesForFamily',
       ]);
+
+  /// Ultimo messaggio inviato dal docente nella conversazione di un
+  /// compito del nuovo registro. ClasseViva lo espone come stringa oppure,
+  /// in alcune versioni dell'API, come oggetto con il testo in una chiave
+  /// generica.
+  String? get teacherMessage {
+    for (final key in const [
+      'lastTeacherMsg',
+      'teacherMessage',
+      'teacherMsg',
+    ]) {
+      final text = _messageText(values[key]);
+      if (text != null) return text;
+    }
+    return null;
+  }
+
+  static String? _messageText(Object? value) {
+    if (value == null) return null;
+    if (value is String) {
+      final text = value.trim();
+      return text.isEmpty ? null : text;
+    }
+    if (value is num || value is bool) return value.toString();
+    if (value is List) {
+      for (final item in value) {
+        final text = _messageText(item);
+        if (text != null) return text;
+      }
+      return null;
+    }
+    if (value is Map) {
+      for (final key in const [
+        'message',
+        'msg',
+        'text',
+        'content',
+        'body',
+        'description',
+        'evtText',
+        'note',
+      ]) {
+        final text = _messageText(value[key]);
+        if (text != null) return text;
+      }
+    }
+    return null;
+  }
 
   /// Tipo dell'evento di agenda derivato dal codice ClasseViva
   /// (AGHW = compiti, AGNT = note/annunci, AGCR = altri eventi).
@@ -46,6 +96,9 @@ class ClassVivaRecord {
       'AGHW' || 'NEWDC' => 'Compiti',
       'AGNT' => 'Note',
       'AGCR' => 'Altro evento',
+      'LSF0' => 'Lezione',
+      'LSS0' => 'Sostegno',
+      'GRV0' => 'Valutazione',
       '' || null => null,
       _ => code,
     };
