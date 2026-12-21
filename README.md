@@ -9,7 +9,12 @@ An offline-first Flutter app to organise the school day: timetable, agenda, grad
   <img src="docs/screenshots/timetable.png" width="180" alt="Timetable" />
   <img src="docs/screenshots/agenda.png" width="180" alt="Agenda" />
   <img src="docs/screenshots/grades.png" width="180" alt="Grades" />
+</p>
+<p align="center">
   <img src="docs/screenshots/register.png" width="180" alt="Register" />
+  <img src="docs/screenshots/noticeboard.png" width="180" alt="Noticeboard" />
+  <img src="docs/screenshots/statistics.png" width="180" alt="Statistics" />
+  <img src="docs/screenshots/settings.png" width="180" alt="Settings" />
 </p>
 
 The screenshots show the app populated with fictional demo data.
