@@ -2,9 +2,24 @@
 
 An offline-first Flutter app to organise the school day: timetable, agenda, grades, attendance and the ClasseViva school register — all on-device. Android is the primary platform; iOS and web are supported.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="180" alt="Home" />
+  <img src="docs/screenshots/timetable.png" width="180" alt="Timetable" />
+  <img src="docs/screenshots/agenda.png" width="180" alt="Agenda" />
+  <img src="docs/screenshots/grades.png" width="180" alt="Grades" />
+  <img src="docs/screenshots/register.png" width="180" alt="Register" />
+</p>
+
+The screenshots show the app populated with fictional demo data.
+
 ## Features
 
-- **Home** – at-a-glance dashboard: the next school day, upcoming tests and personal tasks for the week ahead.
+- **Home** – at-a-glance dashboard: the current lesson with live progress, the next school day, upcoming tests and personal tasks for the week ahead.
+- **Notifications** – local notifications when a sync finds new grades, notes or circulars, plus evening-before reminders for upcoming tests and homework deadlines.
+- **Home-screen widget** (Android) – today's lessons at a glance, or the next school day when today is free.
+- **Automatic Do Not Disturb** (Android) – silences the phone during lesson time via system alarms that survive app restarts and reboots.
 - **Timetable** – weekly grid with shared bell schedules (period times are defined once and apply to every day; each weekday only overrides the *number* of periods), colour-coded subjects, and lessons that compress vertically to fit the screen before falling back to scrolling.
 - **Agenda** – day / week / month views with swipe navigation, homework and personal tasks, and manual test tagging that overrides keyword detection.
 - **Grades** – animated average gauge, per-period and per-subject dashboards, grade distribution charts and a chronological trend view.
