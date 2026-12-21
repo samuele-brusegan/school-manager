@@ -32,7 +32,7 @@ final _notifications = FlutterLocalNotificationsPlugin();
 
 Future<void> _initNotifications() async {
   await _notifications.initialize(
-    const InitializationSettings(
+    settings: const InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
     ),
   );
@@ -40,10 +40,10 @@ Future<void> _initNotifications() async {
 
 Future<void> _notify(int id, String title, String body) async {
   await _notifications.show(
-    id,
-    title,
-    body,
-    const NotificationDetails(
+    id: id,
+    title: title,
+    body: body,
+    notificationDetails: const NotificationDetails(
       android: AndroidNotificationDetails(
         _channelId,
         _channelName,

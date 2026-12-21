@@ -15,6 +15,12 @@ abstract interface class ThemePreferenceRepository {
   /// 0 disattiva l'aggiornamento automatico.
   Future<int> getAutoRefreshMinutes();
   Future<void> saveAutoRefreshMinutes(int minutes);
+  Future<bool> getNotifyRegisterNews();
+  Future<void> saveNotifyRegisterNews(bool enabled);
+  Future<bool> getNotifyReminders();
+  Future<void> saveNotifyReminders(bool enabled);
+  Future<bool> getDndDuringLessons();
+  Future<void> saveDndDuringLessons(bool enabled);
 
   /// Obiettivi di media per materia (chiave = nome materia ClasseViva).
   Future<Map<String, double>> getGradeTargets();

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' show pi;
 import 'dart:typed_data';
 
@@ -63,9 +64,13 @@ class HomeView extends StatelessWidget {
             for (final subject in timetable?.subjects ?? const <Subject>[])
               subject.id: subject,
           };
-          final matcher = SubjectMatcher(
-              timetable?.subjects ?? const <Subject>[]);
+          final matcher =
+              SubjectMatcher(timetable?.subjects ?? const <Subject>[]);
           final (nextDay, nextLessons) = _nextSchoolDay(today);
+          final todayLessons = (timetable?.lessons ?? const <Lesson>[])
+              .where((lesson) => lesson.weekday == now.weekday)
+              .toList()
+            ..sort((a, b) => a.startMinute.compareTo(b.startMinute));
           final weekAhead = today.add(const Duration(days: 7));
           final records =
               schoolDataController.records[ClassVivaSection.agenda] ??
@@ -84,8 +89,8 @@ class HomeView extends StatelessWidget {
                   !record.date!.isAfter(weekAhead))
               .toList();
           final tests = inWeek.where(isTest).toList()
-            ..sort((a, b) => (a.date ?? DateTime(9999))
-                .compareTo(b.date ?? DateTime(9999)));
+            ..sort((a, b) =>
+                (a.date ?? DateTime(9999)).compareTo(b.date ?? DateTime(9999)));
           // Compiti/impegni: eventi di agenda che non sono verifiche,
           // più i compiti personali, ordinati per data.
           final commitments = <({
@@ -104,20 +109,19 @@ class HomeView extends StatelessWidget {
               task: null,
             ));
           }
-          for (final task in schoolDataController.tasks
-              .where((task) => !task.isDone)) {
+          for (final task
+              in schoolDataController.tasks.where((task) => !task.isDone)) {
             commitments.add((
               date: task.dueDate,
               title: task.title,
-              subject: task.subject.isEmpty
-                  ? null
-                  : matcher.match(task.subject),
+              subject:
+                  task.subject.isEmpty ? null : matcher.match(task.subject),
               record: null,
               task: task,
             ));
           }
-          commitments.sort((a, b) => (a.date ?? DateTime(9999))
-              .compareTo(b.date ?? DateTime(9999)));
+          commitments.sort((a, b) =>
+              (a.date ?? DateTime(9999)).compareTo(b.date ?? DateTime(9999)));
           final debug = themeController.debugMode;
           final isTomorrow =
               _sameDate(nextDay, today.add(const Duration(days: 1)));
@@ -127,12 +131,15 @@ class HomeView extends StatelessWidget {
               Text(_longDate(now),
                   style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 16),
-              _SectionTitle(
-                  title:
-                      'Prossimo giorno di scuola (${isTomorrow ? 'domani' : _weekday(nextDay.weekday)})'),
-              if (nextLessons.isEmpty)
-                const _EmptyText('Nessuna lezione in orario.')
+              if (todayLessons.isNotEmpty)
+                _TodaySchedule(lessons: todayLessons, subjects: subjects)
               else
+                _SectionTitle(
+                    title:
+                        'Prossimo giorno di scuola (${isTomorrow ? 'domani' : _weekday(nextDay.weekday)})'),
+              if (todayLessons.isEmpty && nextLessons.isEmpty)
+                const _EmptyText('Nessuna lezione in orario.')
+              else if (todayLessons.isEmpty)
                 Card(
                   clipBehavior: Clip.antiAlias,
                   child: Column(children: [
@@ -208,10 +215,8 @@ class HomeView extends StatelessWidget {
                           fallbackSubjectName: record.subjectName,
                           date: record.date,
                           record: record,
-                          subjects:
-                              timetable?.subjects ?? const <Subject>[],
-                          lessons:
-                              timetable?.lessons ?? const <Lesson>[],
+                          subjects: timetable?.subjects ?? const <Subject>[],
+                          lessons: timetable?.lessons ?? const <Lesson>[],
                           debug: debug,
                         ),
                       ),
@@ -253,11 +258,12 @@ class HomeView extends StatelessWidget {
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text([
-                              if (subjectName != null) subjectName,
-                              if (item.date != null)
-                                '${_weekday(item.date!.weekday)} ${_shortDate(item.date!)}',
-                            ].join(' • '),
+                            Text(
+                                [
+                                  if (subjectName != null) subjectName,
+                                  if (item.date != null)
+                                    '${_weekday(item.date!.weekday)} ${_shortDate(item.date!)}',
+                                ].join(' • '),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis),
                             if (debug)
@@ -279,10 +285,8 @@ class HomeView extends StatelessWidget {
                           date: item.date,
                           record: item.record,
                           task: item.task,
-                          subjects:
-                              timetable?.subjects ?? const <Subject>[],
-                          lessons:
-                              timetable?.lessons ?? const <Lesson>[],
+                          subjects: timetable?.subjects ?? const <Subject>[],
+                          lessons: timetable?.lessons ?? const <Lesson>[],
                           debug: debug,
                         ),
                       ),
@@ -293,6 +297,133 @@ class HomeView extends StatelessWidget {
           );
         },
       );
+}
+
+/// Card "Oggi" della Home: lezioni del giorno con quella corrente
+/// evidenziata, barra di avanzamento e countdown, aggiornati ogni 30 s.
+class _TodaySchedule extends StatefulWidget {
+  const _TodaySchedule({required this.lessons, required this.subjects});
+  final List<Lesson> lessons;
+  final Map<String, Subject> subjects;
+
+  @override
+  State<_TodaySchedule> createState() => _TodayScheduleState();
+}
+
+class _TodayScheduleState extends State<_TodaySchedule> {
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final nowMinute = now.hour * 60 + now.minute;
+    Lesson? current;
+    Lesson? next;
+    for (final lesson in widget.lessons) {
+      if (nowMinute < lesson.startMinute && next == null) next = lesson;
+      if (lesson.startMinute <= nowMinute && nowMinute < lesson.endMinute) {
+        current = lesson;
+      }
+    }
+    String nameOf(Lesson lesson) =>
+        widget.subjects[lesson.subjectId]?.name ?? 'Materia';
+    final headline = current != null
+        ? 'Adesso: ${nameOf(current)} — finisce alle '
+            '${_clock(current.endMinute)} (tra ${current.endMinute - nowMinute} min)'
+        : next != null
+            ? 'Poi: ${nameOf(next)} alle ${_clock(next.startMinute)}'
+                ' (tra ${next.startMinute - nowMinute} min)'
+            : 'Giornata finita';
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: [
+        ListTile(
+          dense: true,
+          leading: const Icon(Icons.schedule_outlined),
+          title: const Text('Oggi'),
+          subtitle: Text(headline),
+        ),
+        const Divider(height: 1),
+        for (final lesson in widget.lessons)
+          _TodayLessonTile(
+            lesson: lesson,
+            name: nameOf(lesson),
+            nowMinute: nowMinute,
+            color: Color(
+                widget.subjects[lesson.subjectId]?.colorValue ?? 0xFF9E9E9E),
+          ),
+      ]),
+    );
+  }
+}
+
+class _TodayLessonTile extends StatelessWidget {
+  const _TodayLessonTile({
+    required this.lesson,
+    required this.name,
+    required this.nowMinute,
+    required this.color,
+  });
+  final Lesson lesson;
+  final String name;
+  final int nowMinute;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final isPast = nowMinute >= lesson.endMinute;
+    final isCurrent =
+        lesson.startMinute <= nowMinute && nowMinute < lesson.endMinute;
+    final style = isPast
+        ? Theme.of(context)
+            .textTheme
+            .bodyMedium
+            ?.copyWith(color: Theme.of(context).colorScheme.outline)
+        : null;
+    return ListTile(
+      dense: true,
+      enabled: !isPast,
+      leading: CircleAvatar(
+        radius: 14,
+        backgroundColor: color,
+        child: isCurrent
+            ? const Icon(Icons.play_arrow, size: 16, color: Colors.white)
+            : null,
+      ),
+      title: Text(name,
+          style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${_clock(lesson.startMinute)}–${_clock(lesson.endMinute)}',
+              style: style),
+          if (isCurrent)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: LinearProgressIndicator(
+                value: (nowMinute - lesson.startMinute) /
+                    (lesson.endMinute - lesson.startMinute),
+                minHeight: 3,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class PerformanceView extends StatefulWidget {
@@ -315,7 +446,8 @@ class _PerformanceViewState extends State<PerformanceView> {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-        animation: Listenable.merge([widget.controller, widget.themeController]),
+        animation:
+            Listenable.merge([widget.controller, widget.themeController]),
         builder: (context, _) {
           final allGrades =
               widget.controller.records[ClassVivaSection.grades] ?? const [];
@@ -352,8 +484,8 @@ class _PerformanceViewState extends State<PerformanceView> {
           final average = numericGrades.isEmpty
               ? null
               : numericGrades.reduce((a, b) => a + b) / numericGrades.length;
-          String? periodOf(ClassVivaRecord record) => _firstRecordValue(
-              record, const ['periodDesc', 'periodLabel']);
+          String? periodOf(ClassVivaRecord record) =>
+              _firstRecordValue(record, const ['periodDesc', 'periodLabel']);
           // Media generale per ogni periodo (tutte le materie).
           final periodAverages = <String, double>{};
           for (final period in periods) {
@@ -368,14 +500,13 @@ class _PerformanceViewState extends State<PerformanceView> {
             }
           }
           // Per ogni materia: media complessiva e media per periodo.
-          final subjectDashboard = <String, ({double? total, Map<String, double?> byPeriod})>{};
+          final subjectDashboard =
+              <String, ({double? total, Map<String, double?> byPeriod})>{};
           for (final subject in subjects) {
             final subjectGrades =
                 allGrades.where((r) => subjectOf(r) == subject && counts(r));
-            final all = subjectGrades
-                .map(_gradeValue)
-                .whereType<double>()
-                .toList();
+            final all =
+                subjectGrades.map(_gradeValue).whereType<double>().toList();
             final byPeriod = <String, double?>{};
             for (final period in periods) {
               final votes = subjectGrades
@@ -388,9 +519,8 @@ class _PerformanceViewState extends State<PerformanceView> {
                   : votes.reduce((a, b) => a + b) / votes.length;
             }
             subjectDashboard[subject] = (
-              total: all.isEmpty
-                  ? null
-                  : all.reduce((a, b) => a + b) / all.length,
+              total:
+                  all.isEmpty ? null : all.reduce((a, b) => a + b) / all.length,
               byPeriod: byPeriod,
             );
           }
@@ -403,14 +533,13 @@ class _PerformanceViewState extends State<PerformanceView> {
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             children: [
-              Text('Voti',
-                  style: Theme.of(context).textTheme.headlineSmall),
+              Text('Voti', style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 16),
               Card(
                 clipBehavior: Clip.antiAlias,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                      vertical: 20, horizontal: 16),
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
                   child: Column(children: [
                     _GradeGauge(
                       value: average,
@@ -427,13 +556,9 @@ class _PerformanceViewState extends State<PerformanceView> {
                     Text(
                       '${numericGrades.length} valutazioni numeriche'
                       '${lowest == null ? '' : ' · min ${lowest % 1 == 0 ? lowest.toInt() : lowest} · max ${highest! % 1 == 0 ? highest.toInt() : highest}'}',
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodySmall
-                          ?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color:
+                              Theme.of(context).colorScheme.onSurfaceVariant),
                       textAlign: TextAlign.center,
                     ),
                   ]),
@@ -521,8 +646,10 @@ class _PerformanceViewState extends State<PerformanceView> {
                 _EmptyText(widget.controller.errors[ClassVivaSection.grades] ??
                     'Nessun voto caricato. Collega o aggiorna ClasseViva dal Registro.')
               else
-                ...grades.reversed.map((record) =>
-                    _GradeTile(record: record, color: _gradeColor(_gradeValue(record)), debug: widget.themeController.debugMode)),
+                ...grades.reversed.map((record) => _GradeTile(
+                    record: record,
+                    color: _gradeColor(_gradeValue(record)),
+                    debug: widget.themeController.debugMode)),
             ],
           );
         },
@@ -541,8 +668,14 @@ class _GradeTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final subject = _firstRecordValue(
         record, const ['subjectDesc', 'subjectName', 'subject']);
-    final display = _firstRecordValue(
-            record, const ['displayValue', 'decimalValue', 'gradeValue', 'vote', 'value', 'evtValue']) ??
+    final display = _firstRecordValue(record, const [
+          'displayValue',
+          'decimalValue',
+          'gradeValue',
+          'vote',
+          'value',
+          'evtValue'
+        ]) ??
         '–';
     final details = [
       if (record.date != null) _shortDate(record.date!),
@@ -598,13 +731,12 @@ class RegisterView extends StatelessWidget {
               controller.records[ClassVivaSection.noticeboard] ?? const [];
           final materials =
               (controller.records[ClassVivaSection.didactics] ?? const [])
-                  .length +
+                      .length +
                   (controller.records[ClassVivaSection.documents] ?? const [])
                       .length;
           final books =
               controller.records[ClassVivaSection.schoolbooks] ?? const [];
-          final notes =
-              controller.records[ClassVivaSection.notes] ?? const [];
+          final notes = controller.records[ClassVivaSection.notes] ?? const [];
 
           String countLabel(int count, String singular, String plural) =>
               count == 0
@@ -614,16 +746,13 @@ class RegisterView extends StatelessWidget {
                       : '$count $plural';
 
           final absences = attendance
-              .where((r) =>
-                  '${r.values['evtCode'] ?? ''}'.startsWith('ABA'))
+              .where((r) => '${r.values['evtCode'] ?? ''}'.startsWith('ABA'))
               .length;
           final delays = attendance
-              .where((r) =>
-                  '${r.values['evtCode'] ?? ''}'.startsWith('ABR'))
+              .where((r) => '${r.values['evtCode'] ?? ''}'.startsWith('ABR'))
               .length;
           final exits = attendance
-              .where((r) =>
-                  '${r.values['evtCode'] ?? ''}'.startsWith('ABU'))
+              .where((r) => '${r.values['evtCode'] ?? ''}'.startsWith('ABU'))
               .length;
           final attendanceSubtitle = [
             if (absences > 0) '$absences assenz${absences == 1 ? 'a' : 'e'}',
@@ -646,12 +775,10 @@ class RegisterView extends StatelessWidget {
               Row(children: [
                 Expanded(
                     child: Text('Altro',
-                        style:
-                            Theme.of(context).textTheme.headlineSmall)),
+                        style: Theme.of(context).textTheme.headlineSmall)),
                 IconButton(
                   tooltip: 'Aggiorna dati',
-                  onPressed:
-                      controller.isLoading ? null : controller.refresh,
+                  onPressed: controller.isLoading ? null : controller.refresh,
                   icon: const Icon(Icons.refresh),
                 ),
               ]),
@@ -698,19 +825,16 @@ class RegisterView extends StatelessWidget {
                 color: const Color(0xFFFB8C00),
                 title: 'Comunicazioni',
                 subtitle: latestNotice == null
-                    ? countLabel(
-                        notices.length, 'circolare', 'circolari')
+                    ? countLabel(notices.length, 'circolare', 'circolari')
                     : 'Ultime: $latestNotice',
-                onTap: () => open(
-                    'Comunicazioni',
+                onTap: () => open('Comunicazioni',
                     _NoticeboardList(controller: controller, debug: debug)),
               ),
               _AltroMenuCard(
                 icon: Icons.folder_copy_outlined,
                 color: const Color(0xFF1E88E5),
                 title: 'Materiali',
-                subtitle: countLabel(
-                    materials, 'documento', 'documenti'),
+                subtitle: countLabel(materials, 'documento', 'documenti'),
                 onTap: () => open(
                     'Materiali',
                     _RecordSection(
@@ -726,8 +850,7 @@ class RegisterView extends StatelessWidget {
                 icon: Icons.menu_book_outlined,
                 color: const Color(0xFF43A047),
                 title: 'Libri',
-                subtitle:
-                    countLabel(books.length, 'libro', 'libri'),
+                subtitle: countLabel(books.length, 'libro', 'libri'),
                 onTap: () => open(
                     'Libri',
                     _RecordSection(
@@ -781,10 +904,10 @@ class _AltroMenuCard extends StatelessWidget {
             backgroundColor: color.withValues(alpha: .14),
             child: Icon(icon, color: color),
           ),
-          title: Text(title,
-              style: const TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: Text(subtitle, maxLines: 1,
-              overflow: TextOverflow.ellipsis),
+          title:
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          subtitle:
+              Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
           trailing: const Icon(Icons.chevron_right),
         ),
       );
@@ -794,9 +917,8 @@ class _AltroMenuCard extends StatelessWidget {
 /// si confrontano con il 25% delle ore annuali (limite per l'ammissione
 /// all'esame/scrutinio). Contano le assenze (giornata intera), i ritardi
 /// non brevi e le uscite anticipate (stimati 1h ciascuno).
-({int absentMinutes, int annualMinutes, int limitMinutes})
-    attendanceStats(
-        List<ClassVivaRecord> records, TimetableController timetable) {
+({int absentMinutes, int annualMinutes, int limitMinutes}) attendanceStats(
+    List<ClassVivaRecord> records, TimetableController timetable) {
   final now = DateTime.now();
   final year = now.month >= 9 ? now.year : now.year - 1;
   final start = DateTime(year, 9, 1);
@@ -815,7 +937,9 @@ class _AltroMenuCard extends StatelessWidget {
   }
 
   var annual = 0;
-  for (var day = start; !day.isAfter(end); day = day.add(const Duration(days: 1))) {
+  for (var day = start;
+      !day.isAfter(end);
+      day = day.add(const Duration(days: 1))) {
     annual += minutesFor(day.weekday);
   }
   var absent = 0;
@@ -839,7 +963,9 @@ class _AltroMenuCard extends StatelessWidget {
 
 String _hoursLabel(int minutes) {
   final hours = minutes / 60;
-  return hours == hours.round() ? '${hours.toInt()}h' : '${hours.toStringAsFixed(1)}h';
+  return hours == hours.round()
+      ? '${hours.toInt()}h'
+      : '${hours.toStringAsFixed(1)}h';
 }
 
 /// Card con ore di assenza sull'anno scolastico, quota rispetto al limite
@@ -855,8 +981,7 @@ class _AttendanceRateCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final records =
-        controller.records[ClassVivaSection.attendance] ?? const [];
+    final records = controller.records[ClassVivaSection.attendance] ?? const [];
     final stats = attendanceStats(records, timetableController);
     if (stats.annualMinutes == 0) return const SizedBox.shrink();
     final percent = stats.absentMinutes / stats.annualMinutes * 100;
@@ -895,8 +1020,8 @@ class _AttendanceRateCard extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
-                value: (stats.absentMinutes / stats.limitMinutes)
-                    .clamp(0.0, 1.0),
+                value:
+                    (stats.absentMinutes / stats.limitMinutes).clamp(0.0, 1.0),
                 minHeight: 8,
                 backgroundColor: color.withValues(alpha: .15),
                 valueColor: AlwaysStoppedAnimation(color),
@@ -914,8 +1039,10 @@ class _AttendanceRateCard extends StatelessWidget {
                             'di assenza prima del limite del 25%.'
                         : 'Margine residuo: ${_hoursLabel(remaining)} '
                             'di assenza prima del limite.',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: color, fontWeight: FontWeight.w600),
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: color, fontWeight: FontWeight.w600),
               ),
             ),
           ]),
@@ -927,9 +1054,7 @@ class _AttendanceRateCard extends StatelessWidget {
 
 class _RecordSection extends StatelessWidget {
   const _RecordSection(
-      {required this.controller,
-      required this.sections,
-      this.debug = false});
+      {required this.controller, required this.sections, this.debug = false});
   final SchoolDataController controller;
   final List<ClassVivaSection> sections;
   final bool debug;
@@ -964,16 +1089,16 @@ class _RecordSection extends StatelessWidget {
             if ((controller.records[section] ?? const []).isEmpty)
               _EmptyText(controller.errors[section] ?? 'Nessun dato caricato.')
             else
-              ...(controller.records[section] ?? const []).map((record) =>
-                  _RecordTile(
-                    record: record,
-                    debug: debug,
-                    onRead: section == ClassVivaSection.noticeboard
-                        ? () => _showNotice(context, controller, record)
-                        : section == ClassVivaSection.notes
-                            ? () => _showNote(context, record)
-                            : null,
-                  )),
+              ...(controller.records[section] ?? const [])
+                  .map((record) => _RecordTile(
+                        record: record,
+                        debug: debug,
+                        onRead: section == ClassVivaSection.noticeboard
+                            ? () => _showNotice(context, controller, record)
+                            : section == ClassVivaSection.notes
+                                ? () => _showNote(context, record)
+                                : null,
+                      )),
             const SizedBox(height: 12),
           ],
       ],
@@ -1111,8 +1236,7 @@ class _NoticeboardListState extends State<_NoticeboardList> {
         ),
         const SizedBox(height: 4),
         if (!hasData)
-          _EmptyText(widget.controller
-                  .errors[ClassVivaSection.noticeboard] ??
+          _EmptyText(widget.controller.errors[ClassVivaSection.noticeboard] ??
               'Nessun dato caricato.')
         else if (records.isEmpty)
           const _EmptyText('Nessuna circolare corrisponde alla ricerca.')
@@ -1121,8 +1245,7 @@ class _NoticeboardListState extends State<_NoticeboardList> {
             _RecordTile(
               record: record,
               debug: widget.debug,
-              onRead: () =>
-                  _showNotice(context, widget.controller, record),
+              onRead: () => _showNotice(context, widget.controller, record),
             ),
       ],
     );
@@ -1146,13 +1269,13 @@ Future<void> _showDetails(
 }) {
   final subjectName = subject?.name ?? fallbackSubjectName;
   final rows = <(String, String)>[
-    if (subjectName != null && subjectName.isNotEmpty)
-      ('Materia', subjectName),
+    if (subjectName != null && subjectName.isNotEmpty) ('Materia', subjectName),
     if (date != null) ('Data', _longDate(date)),
-    if (task?.startMinute case final start?) (
-      'Orario',
-      '${formatClock(start)}${task?.endMinute != null ? ' – ${formatClock(task!.endMinute!)}' : ''}'
-    ),
+    if (task?.startMinute case final start?)
+      (
+        'Orario',
+        '${formatClock(start)}${task?.endMinute != null ? ' – ${formatClock(task!.endMinute!)}' : ''}'
+      ),
     if (record?.teacherName case final teacher? when teacher.isNotEmpty)
       ('Docente', teacher),
     if (record?.typeLabel case final type? when type.isNotEmpty)
@@ -1186,9 +1309,8 @@ Future<void> _showDetails(
                           Row(children: [
                             Expanded(
                               child: Text(label,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .labelSmall),
+                                  style:
+                                      Theme.of(context).textTheme.labelSmall),
                             ),
                             if (urlPattern.hasMatch(value))
                               IconButton(
@@ -1197,9 +1319,7 @@ Future<void> _showDetails(
                                     : 'Abbrevia i link',
                                 visualDensity: VisualDensity.compact,
                                 icon: Icon(
-                                    compactLinks
-                                        ? Icons.link_off
-                                        : Icons.link,
+                                    compactLinks ? Icons.link_off : Icons.link,
                                     size: 18),
                                 onPressed: () => setDialogState(
                                     () => compactLinks = !compactLinks),
@@ -1211,8 +1331,7 @@ Future<void> _showDetails(
                     ),
                   if (debug) ...[
                     const Divider(height: 20),
-                    if (record != null)
-                      DebugInfoText(debugRecordText(record)),
+                    if (record != null) DebugInfoText(debugRecordText(record)),
                     if (task != null)
                       DebugInfoText(
                           'task id: ${task.id}  done: ${task.isDone}  subject: "${task.subject}"'),
@@ -1279,82 +1398,74 @@ class _RecordTile extends StatelessWidget {
     // Una circolare letta si distingue subito: titolo attenuato e
     // niente pallino colorato.
     final isRead = isNotice && _isNoticeRead(record);
-    final attachmentCount =
-        isNotice ? _noticeAttachments(record).length : 0;
+    final attachmentCount = isNotice ? _noticeAttachments(record).length : 0;
     final titleStyle = isRead
         ? TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)
         : const TextStyle(fontWeight: FontWeight.w600);
     final tile = ListTile(
-          leading: record.section == ClassVivaSection.attendance.name
-              ? _attendanceBadge(context, record)
-              : record.date == null
-                  ? const Icon(Icons.article_outlined)
-                  : Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text('${record.date!.day}',
-                            style: Theme.of(context).textTheme.titleMedium),
-                        Text(_monthShort(record.date!.month),
-                            style: Theme.of(context).textTheme.labelSmall),
-                      ],
-                    ),
-          title: Row(children: [
-            if (isNotice && !isRead)
-              Container(
-                width: 8,
-                height: 8,
-                margin: const EdgeInsets.only(right: 6),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Theme.of(context).colorScheme.primary,
+      leading: record.section == ClassVivaSection.attendance.name
+          ? _attendanceBadge(context, record)
+          : record.date == null
+              ? const Icon(Icons.article_outlined)
+              : Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text('${record.date!.day}',
+                        style: Theme.of(context).textTheme.titleMedium),
+                    Text(_monthShort(record.date!.month),
+                        style: Theme.of(context).textTheme.labelSmall),
+                  ],
                 ),
-              ),
-            Expanded(
-              child: Text(record.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: titleStyle),
+      title: Row(children: [
+        if (isNotice && !isRead)
+          Container(
+            width: 8,
+            height: 8,
+            margin: const EdgeInsets.only(right: 6),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Theme.of(context).colorScheme.primary,
             ),
-          ]),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (record.subtitle.isNotEmpty &&
-                  record.subtitle != record.title)
-                Text(record.subtitle),
-              if (attachmentCount > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(20),
-                      color: Theme.of(context)
-                          .colorScheme
-                          .secondaryContainer,
-                    ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Text('$attachmentCount',
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
-                              ?.copyWith(fontWeight: FontWeight.bold)),
-                      const SizedBox(width: 4),
-                      Icon(Icons.attach_file,
-                          size: 14,
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onSecondaryContainer),
-                    ]),
-                  ),
-                ),
-              if (debug) DebugInfoText(debugRecordText(record)),
-            ],
           ),
-          trailing: _trailingValue(record),
-          onTap: onRead,
-        );
+        Expanded(
+          child: Text(record.title,
+              maxLines: 2, overflow: TextOverflow.ellipsis, style: titleStyle),
+        ),
+      ]),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (record.subtitle.isNotEmpty && record.subtitle != record.title)
+            Text(record.subtitle),
+          if (attachmentCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text('$attachmentCount',
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 4),
+                  Icon(Icons.attach_file,
+                      size: 14,
+                      color:
+                          Theme.of(context).colorScheme.onSecondaryContainer),
+                ]),
+              ),
+            ),
+          if (debug) DebugInfoText(debugRecordText(record)),
+        ],
+      ),
+      trailing: _trailingValue(record),
+      onTap: onRead,
+    );
     return Card(
       clipBehavior: Clip.antiAlias,
       child: isNotice && !isRead
@@ -1404,15 +1515,10 @@ Widget _attendanceBadge(BuildContext context, ClassVivaRecord record) {
 /// Dialog di lettura di una nota disciplinare/di classe: autore, data
 /// e testo completo (evtText/noteText o il titolo del record).
 void _showNote(BuildContext context, ClassVivaRecord record) {
-  final author = _firstRecordValue(record,
-      const ['authorName', 'evtAuthor', 'teacherName', 'teacherDesc']);
-  final text = _firstRecordValue(record, const [
-        'evtText',
-        'noteText',
-        'notes',
-        'comment',
-        'description'
-      ]) ??
+  final author = _firstRecordValue(
+      record, const ['authorName', 'evtAuthor', 'teacherName', 'teacherDesc']);
+  final text = _firstRecordValue(record,
+          const ['evtText', 'noteText', 'notes', 'comment', 'description']) ??
       (record.title == 'Nota' ? record.subtitle : record.title);
   final meta = [
     if (author != null) author,
@@ -1450,8 +1556,8 @@ void _showNote(BuildContext context, ClassVivaRecord record) {
 
 /// Mostra il testo di una comunicazione di bacheca senza scaricare
 /// l'allegato PDF: il corpo viene richiesto all'API di ClasseViva.
-void _showNotice(
-    BuildContext context, SchoolDataController controller, ClassVivaRecord record) {
+void _showNotice(BuildContext context, SchoolDataController controller,
+    ClassVivaRecord record) {
   final attachments = _noticeAttachments(record);
   showDialog<void>(
     context: context,
@@ -1487,9 +1593,7 @@ void _showNotice(
                         style: Theme.of(context).textTheme.labelLarge),
                     const SizedBox(height: 10),
                     Wrap(spacing: 10, runSpacing: 10, children: [
-                      for (var index = 0;
-                          index < attachments.length;
-                          index++)
+                      for (var index = 0; index < attachments.length; index++)
                         _AttachmentTile(
                           controller: controller,
                           record: record,
@@ -1547,7 +1651,11 @@ class _AttachmentTile extends StatelessWidget {
       );
       await page.close();
       await doc.close();
-      return (fileName: file.fileName, bytes: file.bytes, preview: image?.bytes);
+      return (
+        fileName: file.fileName,
+        bytes: file.bytes,
+        preview: image?.bytes
+      );
     } on Object {
       return (fileName: file.fileName, bytes: file.bytes, preview: null);
     }
@@ -1583,8 +1691,7 @@ class _AttachmentTile extends StatelessWidget {
                                   child: CircularProgressIndicator(
                                       strokeWidth: 2)))
                           : file.preview != null
-                              ? Image.memory(file.preview!,
-                                  fit: BoxFit.cover)
+                              ? Image.memory(file.preview!, fit: BoxFit.cover)
                               : Icon(
                                   AttachmentViewerPage.isPdf(file.fileName)
                                       ? Icons.picture_as_pdf_outlined
@@ -1628,8 +1735,7 @@ class _GradeGauge extends StatelessWidget {
     final track = Theme.of(context).colorScheme.surfaceContainerHighest;
     return TweenAnimationBuilder<double>(
       tween: Tween(
-          begin: 0,
-          end: value == null ? 0 : (value! / 10).clamp(0.0, 1.0)),
+          begin: 0, end: value == null ? 0 : (value! / 10).clamp(0.0, 1.0)),
       duration: const Duration(milliseconds: 700),
       curve: Curves.easeOutCubic,
       builder: (context, progress, _) => SizedBox(
@@ -1663,9 +1769,7 @@ class _GradeGauge extends StatelessWidget {
               if (emphasize)
                 Text('su 10',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .onSurfaceVariant)),
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
             ]),
           ),
         ]),
@@ -1702,8 +1806,8 @@ class _GaugePainter extends CustomPainter {
       ..strokeCap = StrokeCap.butt;
     void zone(double from, double to, Color zoneColor) {
       zonePaint.color = zoneColor;
-      canvas.drawArc(rect, _start + _sweep * from, _sweep * (to - from),
-          false, zonePaint);
+      canvas.drawArc(
+          rect, _start + _sweep * from, _sweep * (to - from), false, zonePaint);
     }
 
     zone(0.0, 0.5, Colors.red.withValues(alpha: .18));
@@ -1769,8 +1873,7 @@ class _GaugeCard extends StatelessWidget {
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: BorderSide(
-              color: Theme.of(context).colorScheme.outlineVariant),
+          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -1809,8 +1912,7 @@ class _SubjectGaugeCard extends StatelessWidget {
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: BorderSide(
-              color: Theme.of(context).colorScheme.outlineVariant),
+          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
         ),
         child: InkWell(
           onTap: onTap,
@@ -1920,14 +2022,15 @@ class StatsView extends StatelessWidget {
           final attendance =
               controller.records[ClassVivaSection.attendance] ?? const [];
           final stats = attendanceStats(attendance, timetableController);
-          int countCodes(String prefix) => attendance.where((record) =>
-              (record.values['evtCode']?.toString().toUpperCase() ?? '')
-                  .startsWith(prefix)).length;
+          int countCodes(String prefix) => attendance
+              .where((record) =>
+                  (record.values['evtCode']?.toString().toUpperCase() ?? '')
+                      .startsWith(prefix))
+              .length;
           final absences = countCodes('ABA');
           final lates = countCodes('ABR');
           final exits = countCodes('ABU');
-          final notes =
-              controller.records[ClassVivaSection.notes]?.length ?? 0;
+          final notes = controller.records[ClassVivaSection.notes]?.length ?? 0;
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -1947,7 +2050,12 @@ class StatsView extends StatelessWidget {
                       : votes.reduce((a, b) => a + b) / votes.length;
                   // Distribuzione per fascia di voto.
                   const bands = [
-                    '<5', '5–5,9', '6–6,9', '7–7,9', '8–8,9', '9+'
+                    '<5',
+                    '5–5,9',
+                    '6–6,9',
+                    '7–7,9',
+                    '8–8,9',
+                    '9+'
                   ];
                   final distribution = <String, int>{
                     for (final b in bands) b: 0
@@ -1978,15 +2086,12 @@ class StatsView extends StatelessWidget {
                     for (final entry in perSubject.entries)
                       entry.key: entry.value.reduce((a, b) => a + b) /
                           entry.value.length,
-                  }
-                    ..removeWhere((_, avg) => avg >= 6);
+                  }..removeWhere((_, avg) => avg >= 6);
                   // Rivelazione del grafico allineata ai voti datati.
-                  final shownDated =
-                      shown.where((e) => e.$1 != null).length;
+                  final shownDated = shown.where((e) => e.$1 != null).length;
                   final reveal = timeline.length <= 1
                       ? (shownDated > 0 ? 1.0 : 0.0)
-                      : (shownDated / (timeline.length - 1))
-                          .clamp(0.0, 1.0);
+                      : (shownDated / (timeline.length - 1)).clamp(0.0, 1.0);
 
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2002,19 +2107,17 @@ class StatsView extends StatelessWidget {
                                 size: 84),
                             const SizedBox(width: 16),
                             Expanded(
-                              child:
-                                  Wrap(spacing: 8, runSpacing: 8, children: [
-                                _StatChip(
-                                    'Valutazioni', '${votes.length}'),
+                              child: Wrap(spacing: 8, runSpacing: 8, children: [
+                                _StatChip('Valutazioni', '${votes.length}'),
                                 if (votes.isNotEmpty) ...[
                                   _StatChip(
                                       'Min',
-                                      SubjectGradesPage._fmt(votes.reduce(
-                                          (a, b) => a < b ? a : b))),
+                                      SubjectGradesPage._fmt(votes
+                                          .reduce((a, b) => a < b ? a : b))),
                                   _StatChip(
                                       'Max',
-                                      SubjectGradesPage._fmt(votes.reduce(
-                                          (a, b) => a > b ? a : b))),
+                                      SubjectGradesPage._fmt(votes
+                                          .reduce((a, b) => a > b ? a : b))),
                                   _StatChip('Sufficienze',
                                       '${votes.where((v) => v >= 6).length}'),
                                 ],
@@ -2049,8 +2152,7 @@ class StatsView extends StatelessWidget {
                         const SizedBox(height: 16),
                         Row(children: [
                           const Expanded(
-                              child: _SectionTitle(
-                                  title: 'Andamento voti')),
+                              child: _SectionTitle(title: 'Andamento voti')),
                           IconButton(
                             tooltip: 'Riproduci animazione',
                             iconSize: 20,
@@ -2061,17 +2163,14 @@ class StatsView extends StatelessWidget {
                         Card(
                           clipBehavior: Clip.antiAlias,
                           child: Padding(
-                            padding:
-                                const EdgeInsets.fromLTRB(8, 16, 12, 8),
+                            padding: const EdgeInsets.fromLTRB(8, 16, 12, 8),
                             child: SizedBox(
                               height: 180,
                               width: double.infinity,
                               child: CustomPaint(
                                 painter: _GradeChartPainter(
                                   values: timeline,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .primary,
+                                  color: Theme.of(context).colorScheme.primary,
                                   labelStyle: Theme.of(context)
                                       .textTheme
                                       .labelSmall!
@@ -2089,111 +2188,113 @@ class StatsView extends StatelessWidget {
                       if (votes.isNotEmpty) ...[
                         const SizedBox(height: 16),
                         _SectionTitle(title: 'Distribuzione voti'),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(children: [
-                      SizedBox(
-                        width: 130,
-                        height: 130,
-                        child: CustomPaint(
-                          painter: _DonutChartPainter(
-                            slices: [
-                              for (final band in bands)
-                                (
-                                  distribution[band]!.toDouble(),
-                                  _bandColor(band),
-                                ),
-                            ],
-                            centerLabel: '${votes.length}',
-                            centerSubLabel: 'voti',
-                            centerStyle:
-                                Theme.of(context).textTheme.titleLarge,
-                            subStyle: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (final band in bands)
-                              if (distribution[band]! > 0)
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 2),
-                                  child: Row(children: [
-                                    Container(
-                                      width: 10,
-                                      height: 10,
-                                      decoration: BoxDecoration(
-                                        color: _bandColor(band),
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(child: Text(band)),
-                                    Text('${distribution[band]}',
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.bold)),
-                                  ]),
-                                ),
-                          ],
-                        ),
-                      ),
-                    ]),
-                  ),
-                ),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(children: [
-                      for (final band in bands)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 3),
-                          child: Row(children: [
-                            SizedBox(
-                                width: 52,
-                                child: Text(band,
-                                    style: Theme.of(context)
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Row(children: [
+                              SizedBox(
+                                width: 130,
+                                height: 130,
+                                child: CustomPaint(
+                                  painter: _DonutChartPainter(
+                                    slices: [
+                                      for (final band in bands)
+                                        (
+                                          distribution[band]!.toDouble(),
+                                          _bandColor(band),
+                                        ),
+                                    ],
+                                    centerLabel: '${votes.length}',
+                                    centerSubLabel: 'voti',
+                                    centerStyle:
+                                        Theme.of(context).textTheme.titleLarge,
+                                    subStyle: Theme.of(context)
                                         .textTheme
-                                        .labelMedium)),
-                            Expanded(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: LinearProgressIndicator(
-                                  value: maxBand == 0
-                                      ? 0
-                                      : distribution[band]! / maxBand,
-                                  minHeight: 14,
-                                  backgroundColor: Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest,
-                                  valueColor:
-                                      AlwaysStoppedAnimation(_bandColor(band)),
+                                        .labelSmall
+                                        ?.copyWith(
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurfaceVariant),
+                                  ),
                                 ),
                               ),
-                            ),
-                            SizedBox(
-                              width: 32,
-                              child: Text('${distribution[band]}',
-                                  textAlign: TextAlign.end,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .labelMedium),
-                            ),
-                          ]),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    for (final band in bands)
+                                      if (distribution[band]! > 0)
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              vertical: 2),
+                                          child: Row(children: [
+                                            Container(
+                                              width: 10,
+                                              height: 10,
+                                              decoration: BoxDecoration(
+                                                color: _bandColor(band),
+                                                shape: BoxShape.circle,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(child: Text(band)),
+                                            Text('${distribution[band]}',
+                                                style: const TextStyle(
+                                                    fontWeight:
+                                                        FontWeight.bold)),
+                                          ]),
+                                        ),
+                                  ],
+                                ),
+                              ),
+                            ]),
+                          ),
                         ),
-                    ]),
-                  ),
-                ),
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(children: [
+                              for (final band in bands)
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 3),
+                                  child: Row(children: [
+                                    SizedBox(
+                                        width: 52,
+                                        child: Text(band,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelMedium)),
+                                    Expanded(
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: LinearProgressIndicator(
+                                          value: maxBand == 0
+                                              ? 0
+                                              : distribution[band]! / maxBand,
+                                          minHeight: 14,
+                                          backgroundColor: Theme.of(context)
+                                              .colorScheme
+                                              .surfaceContainerHighest,
+                                          valueColor: AlwaysStoppedAnimation(
+                                              _bandColor(band)),
+                                        ),
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      width: 32,
+                                      child: Text('${distribution[band]}',
+                                          textAlign: TextAlign.end,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelMedium),
+                                    ),
+                                  ]),
+                                ),
+                            ]),
+                          ),
+                        ),
                       ],
                     ],
                   );
@@ -2249,8 +2350,8 @@ class _DonutChartPainter extends CustomPainter {
     if (total <= 0) return;
     final stroke = size.width * 0.16;
     final center = size.center(Offset.zero);
-    final rect = Rect.fromCircle(
-        center: center, radius: (size.width - stroke) / 2);
+    final rect =
+        Rect.fromCircle(center: center, radius: (size.width - stroke) / 2);
     var angle = -pi / 2;
     for (final (value, color) in slices) {
       if (value <= 0) continue;
@@ -2343,8 +2444,9 @@ class SubjectGradesPage extends StatelessWidget {
   final SchoolDataController controller;
   final ThemeController themeController;
 
-  static String _fmt(double value) =>
-      value % 1 == 0 ? '${value.toInt()}' : value.toStringAsFixed(1).replaceAll('.', ',');
+  static String _fmt(double value) => value % 1 == 0
+      ? '${value.toInt()}'
+      : value.toStringAsFixed(1).replaceAll('.', ',');
 
   /// Arrotonda per eccesso al mezzo voto (voti ClasseViva a step di 0,5).
   static double _ceilHalf(double value) => (value * 2).ceil() / 2;
@@ -2365,8 +2467,7 @@ class SubjectGradesPage extends StatelessWidget {
     }
     // Voto minimo per raggiungere il target con k nuove valutazioni.
     for (var k = 1; k <= 5; k++) {
-      final needed = _ceilHalf(
-          (target * (count + k) - average * count) / k);
+      final needed = _ceilHalf((target * (count + k) - average * count) / k);
       if (needed <= 10) {
         return k == 1
             ? 'Media ${_fmt(average)} su $count voti: per arrivare a '
@@ -2391,8 +2492,10 @@ class SubjectGradesPage extends StatelessWidget {
           title: const Text('Obiettivo di media'),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(_fmt(value),
-                style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                    fontWeight: FontWeight.bold)),
+                style: Theme.of(context)
+                    .textTheme
+                    .displaySmall
+                    ?.copyWith(fontWeight: FontWeight.bold)),
             Slider(
               value: value,
               min: 4,
@@ -2433,8 +2536,8 @@ class SubjectGradesPage extends StatelessWidget {
                 controller.records[ClassVivaSection.grades] ?? const [];
             String? subjectOf(ClassVivaRecord record) => _firstRecordValue(
                 record, const ['subjectDesc', 'subjectName', 'subject']);
-            String? periodOf(ClassVivaRecord record) => _firstRecordValue(
-                record, const ['periodDesc', 'periodLabel']);
+            String? periodOf(ClassVivaRecord record) =>
+                _firstRecordValue(record, const ['periodDesc', 'periodLabel']);
             bool counts(ClassVivaRecord record) =>
                 record.values['canceled'] != true &&
                 record.values['noAverage'] != true &&
@@ -2539,7 +2642,8 @@ class SubjectGradesPage extends StatelessWidget {
                           FilledButton.tonalIcon(
                             onPressed: () => _editTarget(context),
                             icon: const Icon(Icons.flag_outlined, size: 18),
-                            label: Text(target == null ? 'Imposta' : 'Modifica'),
+                            label:
+                                Text(target == null ? 'Imposta' : 'Modifica'),
                           ),
                         ]),
                         const SizedBox(height: 8),
@@ -2548,6 +2652,15 @@ class SubjectGradesPage extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (average != null) ...[
+                  const SizedBox(height: 16),
+                  _SectionTitle(title: 'Simula'),
+                  _WhatIfSimulator(
+                    average: average,
+                    count: votes.length,
+                    target: target,
+                  ),
+                ],
                 if (values.length > 1) ...[
                   const SizedBox(height: 16),
                   Card(
@@ -2560,8 +2673,7 @@ class SubjectGradesPage extends StatelessWidget {
                           Padding(
                             padding: const EdgeInsets.only(left: 8),
                             child: Text('Andamento',
-                                style:
-                                    Theme.of(context).textTheme.titleMedium),
+                                style: Theme.of(context).textTheme.titleMedium),
                           ),
                           const SizedBox(height: 8),
                           SizedBox(
@@ -2570,8 +2682,7 @@ class SubjectGradesPage extends StatelessWidget {
                             child: CustomPaint(
                               painter: _GradeChartPainter(
                                 values: values,
-                                color:
-                                    Theme.of(context).colorScheme.primary,
+                                color: Theme.of(context).colorScheme.primary,
                                 labelStyle: Theme.of(context)
                                     .textTheme
                                     .labelSmall!
@@ -2603,6 +2714,100 @@ class SubjectGradesPage extends StatelessWidget {
       );
 }
 
+/// Simulatore "what-if": con slider si scelgono un voto ipotetico e il
+/// numero di valutazioni, e si vede subito come cambierebbe la media
+/// rispetto al target (se impostato).
+class _WhatIfSimulator extends StatefulWidget {
+  const _WhatIfSimulator({
+    required this.average,
+    required this.count,
+    this.target,
+  });
+  final double? average;
+  final int count;
+  final double? target;
+
+  @override
+  State<_WhatIfSimulator> createState() => _WhatIfSimulatorState();
+}
+
+class _WhatIfSimulatorState extends State<_WhatIfSimulator> {
+  double _grade = 7;
+  int _votes = 1;
+
+  static String _fmt(double value) => SubjectGradesPage._fmt(value);
+
+  @override
+  Widget build(BuildContext context) {
+    final average = widget.average;
+    if (average == null) return const SizedBox.shrink();
+    final projected =
+        (average * widget.count + _grade * _votes) / (widget.count + _votes);
+    final color = _gradeColorOf(projected);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Expanded(
+                child: Text(
+                  'Se prendo $_votes vot${_votes > 1 ? 'i' : 'o'} da ${_fmt(_grade)}',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              Text(
+                '→ ${_fmt(projected)}',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(color: color, fontWeight: FontWeight.bold),
+              ),
+            ]),
+            Slider(
+              value: _grade,
+              min: 1,
+              max: 10,
+              divisions: 18,
+              label: _fmt(_grade),
+              onChanged: (v) => setState(() => _grade = v),
+            ),
+            Row(children: [
+              Text('Voto ipotetico',
+                  style: Theme.of(context).textTheme.bodySmall),
+              const Spacer(),
+              SegmentedButton<int>(
+                segments: const [
+                  ButtonSegment(value: 1, label: Text('1')),
+                  ButtonSegment(value: 2, label: Text('2')),
+                  ButtonSegment(value: 3, label: Text('3')),
+                  ButtonSegment(value: 5, label: Text('5')),
+                ],
+                selected: {_votes},
+                onSelectionChanged: (s) => setState(() => _votes = s.single),
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              ),
+            ]),
+            if (widget.target != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  projected >= widget.target!
+                      ? 'Raggiungeresti il target ${_fmt(widget.target!)}.'
+                      : 'Resteresti sotto il target ${_fmt(widget.target!)} '
+                          '(mancano ${_fmt(widget.target! - projected)}).',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 Color _gradeColorOf(double? value) {
   if (value == null) return Colors.blueGrey;
   if (value >= 6) return Colors.green.shade700;
@@ -2617,8 +2822,8 @@ class _GradePopulate extends StatefulWidget {
   const _GradePopulate({required this.itemCount, required this.builder});
 
   final int itemCount;
-  final Widget Function(
-      BuildContext context, int visible, VoidCallback replay) builder;
+  final Widget Function(BuildContext context, int visible, VoidCallback replay)
+      builder;
 
   @override
   State<_GradePopulate> createState() => _GradePopulateState();
@@ -2633,8 +2838,7 @@ class _GradePopulateState extends State<_GradePopulate>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration:
-          Duration(milliseconds: 500 + widget.itemCount * 160),
+      duration: Duration(milliseconds: 500 + widget.itemCount * 160),
     )..forward();
   }
 
@@ -2694,7 +2898,8 @@ class _GradeChartPainter extends CustomPainter {
     final plotBottom = _top + plotH;
 
     double xFor(int index) =>
-        _left + (values.length == 1 ? plotW / 2 : plotW * index / (values.length - 1));
+        _left +
+        (values.length == 1 ? plotW / 2 : plotW * index / (values.length - 1));
     double yFor(double grade) =>
         _top + plotH * (_maxGrade - grade) / (_maxGrade - _minGrade);
 
@@ -2705,14 +2910,13 @@ class _GradeChartPainter extends CustomPainter {
     for (var grade = _minGrade.toInt(); grade <= _maxGrade.toInt(); grade++) {
       final y = yFor(grade.toDouble());
       canvas.drawLine(Offset(_left, y), Offset(size.width - _right, y), guide);
-      _text(canvas, '$grade', Offset(0, y - 6), labelStyle, width: _left - 6,
-          align: TextAlign.right);
+      _text(canvas, '$grade', Offset(0, y - 6), labelStyle,
+          width: _left - 6, align: TextAlign.right);
     }
 
     final points = [
       for (var index = 0; index < values.length; index++)
-        Offset(xFor(index),
-            yFor(values[index].$2.clamp(_minGrade, _maxGrade))),
+        Offset(xFor(index), yFor(values[index].$2.clamp(_minGrade, _maxGrade))),
     ];
 
     // Curva Catmull-Rom → cubiche di Bézier.
@@ -2721,7 +2925,8 @@ class _GradeChartPainter extends CustomPainter {
       final p0 = points[index == 0 ? 0 : index - 1];
       final p1 = points[index];
       final p2 = points[index + 1];
-      final p3 = points[index + 2 < points.length ? index + 2 : points.length - 1];
+      final p3 =
+          points[index + 2 < points.length ? index + 2 : points.length - 1];
       curve.cubicTo(
         p1.dx + (p2.dx - p0.dx) / 6,
         p1.dy + (p2.dy - p0.dy) / 6,
@@ -2767,7 +2972,11 @@ class _GradeChartPainter extends CustomPainter {
     for (final point in points) {
       canvas.drawCircle(point, 5, Paint()..color = Colors.white);
       canvas.drawCircle(
-          point, 4, Paint()..color = color..style = PaintingStyle.fill);
+          point,
+          4,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.fill);
       canvas.drawCircle(
           point,
           4.6,
@@ -2797,8 +3006,10 @@ class _GradeChartPainter extends CustomPainter {
   }
 
   void _text(Canvas canvas, String text, Offset at, TextStyle style,
-      {double width = 60, TextAlign align = TextAlign.center,
-      double? pivotFrom, double? pivotTo}) {
+      {double width = 60,
+      TextAlign align = TextAlign.center,
+      double? pivotFrom,
+      double? pivotTo}) {
     var dx = at.dx;
     var effectiveAlign = align;
     // Allinea il punto di ancoraggio ai bordi del grafico.

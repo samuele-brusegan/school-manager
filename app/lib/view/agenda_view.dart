@@ -11,9 +11,13 @@ import '../model/entities/study_task.dart';
 import '../model/entities/subject.dart';
 import '../model/entities/timetable.dart';
 import '../model/services/subject_matcher.dart';
+import '../model/services/test_detector.dart';
 import 'debug_metadata_view.dart';
 import 'linked_text.dart';
 import 'task_editor.dart';
+
+export '../model/services/test_detector.dart'
+    show schoolTestKeywords, hasSchoolKeywordText;
 
 enum _AgendaMode { list, day, week, month }
 
@@ -30,23 +34,6 @@ class AgendaView extends StatefulWidget {
 
   @override
   State<AgendaView> createState() => _AgendaViewState();
-}
-
-/// Parole chiave per riconoscere verifiche e prove scolastiche.
-const schoolTestKeywords = [
-  'verifica',
-  'test',
-  'interrogazione',
-  'compito in classe',
-  'esame',
-  'quiz',
-  'prova',
-];
-
-/// Vero se il testo contiene parole riconducibili a una verifica/prova.
-bool hasSchoolKeywordText(String text) {
-  final normalized = text.toLowerCase();
-  return schoolTestKeywords.any(normalized.contains);
 }
 
 /// Alcuni docenti inseriscono l'orario "a memoria" (es. 12:00 quando la
@@ -87,9 +74,9 @@ bool hasSchoolKeywordText(String text) {
 
   // Vicino alla campanella successiva vince l'aggancio rispetto allo slot
   // precedente: è proprio il caso dell'orario arrotondato dal docente.
-  final startIndex = nearestIndex(
-          beginMinute, (period) => period.startMinute) ??
-      containingIndex(beginMinute);
+  final startIndex =
+      nearestIndex(beginMinute, (period) => period.startMinute) ??
+          containingIndex(beginMinute);
   if (startIndex == null) return (beginMinute, endMinute);
 
   var endIndex = startIndex;
@@ -149,9 +136,7 @@ bool hasSchoolKeywordText(String text) {
     final position = _integerValue(lesson.values['evtHPos']);
     final duration = _integerValue(lesson.values['evtDuration']) ?? 1;
     if (position == null || position < 1 || duration < 1) continue;
-    for (var number = position;
-        number < position + duration;
-        number++) {
+    for (var number = position; number < position + duration; number++) {
       coveredPeriods.add(number);
     }
   }
@@ -235,8 +220,8 @@ bool teacherNamesMatch(String a, String b) {
 ///    risposta è diretta; con più materie si cerca la lezione in orario a
 ///    quell'ora tenuta da quel docente.
 /// 3. Ultima spiaggia: il titolo del record (es. "Verifica su dart").
-Subject? matchRecordSubject(ClassVivaRecord record, SubjectMatcher matcher,
-        Timetable? timetable) =>
+Subject? matchRecordSubject(
+        ClassVivaRecord record, SubjectMatcher matcher, Timetable? timetable) =>
     matchRecordSubjectTraced(record, matcher, timetable).$1;
 
 /// Come [matchRecordSubject], ma restituisce anche il "percorso" del
@@ -274,8 +259,7 @@ Subject? matchRecordSubject(ClassVivaRecord record, SubjectMatcher matcher,
   } else if (teacher == null || teacher.isEmpty) {
     trace.add('docente assente');
   } else {
-    bool namesMatch(String declared) =>
-        teacherNamesMatch(declared, teacher);
+    bool namesMatch(String declared) => teacherNamesMatch(declared, teacher);
 
     final candidates = timetable.subjects
         .where((subject) => subject.teachers.any(namesMatch))
@@ -360,8 +344,7 @@ Subject? matchRecordSubject(ClassVivaRecord record, SubjectMatcher matcher,
   // dell'array (ordine di salvataggio nel DB).
   if (teacherCandidates.isNotEmpty) {
     final fallback = teacherCandidates.first;
-    trace.add(
-        'fallback: prima materia del docente -> ${fallback.name}');
+    trace.add('fallback: prima materia del docente -> ${fallback.name}');
     return (fallback, trace);
   }
   return (null, trace);
@@ -432,8 +415,8 @@ class _AgendaViewState extends State<AgendaView> {
         record, matcher, flags, widget.timetableController,
         lessonRecords: lessonRecords));
     return [...tasks, ...records]..sort((a, b) {
-        final dateOrder = (a.date ?? DateTime(9999))
-            .compareTo(b.date ?? DateTime(9999));
+        final dateOrder =
+            (a.date ?? DateTime(9999)).compareTo(b.date ?? DateTime(9999));
         if (dateOrder != 0) return dateOrder;
         final timeOrder =
             (a.beginMinute ?? 9999).compareTo(b.beginMinute ?? 9999);
@@ -443,8 +426,8 @@ class _AgendaViewState extends State<AgendaView> {
 
   @override
   Widget build(BuildContext context) {
-    final mode =
-        _mode ?? (MediaQuery.sizeOf(context).width >= 900
+    final mode = _mode ??
+        (MediaQuery.sizeOf(context).width >= 900
             ? _AgendaMode.week
             : _AgendaMode.day);
     return AnimatedBuilder(
@@ -505,13 +488,10 @@ class _AgendaViewState extends State<AgendaView> {
                             _dateForOffset(mode, index - _pageAnchor);
                       }),
                       itemBuilder: (context, index) {
-                        final date =
-                            _dateForOffset(mode, index - _pageAnchor);
+                        final date = _dateForOffset(mode, index - _pageAnchor);
                         return switch (mode) {
-                          _AgendaMode.day =>
-                            _dayView(context, entries, date),
-                          _AgendaMode.week =>
-                            _weekView(context, entries, date),
+                          _AgendaMode.day => _dayView(context, entries, date),
+                          _AgendaMode.week => _weekView(context, entries, date),
                           _AgendaMode.month =>
                             _monthView(context, entries, date),
                           _ => const SizedBox.shrink(),
@@ -566,10 +546,9 @@ class _AgendaViewState extends State<AgendaView> {
         mode,
         switch (mode) {
           _AgendaMode.day => _selectedDate.add(Duration(days: direction)),
-          _AgendaMode.week =>
-            _selectedDate.add(Duration(days: 7 * direction)),
-          _AgendaMode.month => DateTime(
-              _selectedDate.year, _selectedDate.month + direction, 1),
+          _AgendaMode.week => _selectedDate.add(Duration(days: 7 * direction)),
+          _AgendaMode.month =>
+            DateTime(_selectedDate.year, _selectedDate.month + direction, 1),
           _AgendaMode.list => _selectedDate,
         });
   }
@@ -667,8 +646,8 @@ class _AgendaViewState extends State<AgendaView> {
       'sunday' => 6,
       _ => 7,
     };
-    final days = List.generate(
-        dayCount, (index) => firstDay.add(Duration(days: index)));
+    final days =
+        List.generate(dayCount, (index) => firstDay.add(Duration(days: index)));
     // Se almeno un giorno ha eventi "tutto il giorno", tutte le colonne
     // riservano lo stesso spazio in alto per restare allineate.
     final maxAllDay = days
@@ -676,8 +655,9 @@ class _AgendaViewState extends State<AgendaView> {
             _forDate(entries, day).where((entry) => entry.isAllDay).length)
         .fold(0, (max, count) => count > max ? count : max);
     return LayoutBuilder(builder: (context, constraints) {
-      final columnWidth =
-          (constraints.maxWidth - 24) / dayCount < 120 ? 120.0 : (constraints.maxWidth - 24) / dayCount;
+      final columnWidth = (constraints.maxWidth - 24) / dayCount < 120
+          ? 120.0
+          : (constraints.maxWidth - 24) / dayCount;
       return SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
@@ -696,8 +676,7 @@ class _AgendaViewState extends State<AgendaView> {
                       children: [
                         _dayHeading(context, day, compact: true),
                         _allDayStrip(context, _forDate(entries, day),
-                            compact: true,
-                            slots: maxAllDay),
+                            compact: true, slots: maxAllDay),
                         _timeGrid(context,
                             entries: _forDate(entries, day),
                             startMin:
@@ -721,8 +700,7 @@ class _AgendaViewState extends State<AgendaView> {
 
   Widget _allDayStrip(BuildContext context, List<_AgendaEntry> dayEntries,
       {bool compact = false, int slots = 0}) {
-    final allDay =
-        dayEntries.where((entry) => entry.isAllDay).toList();
+    final allDay = dayEntries.where((entry) => entry.isAllDay).toList();
     final reserved = slots * 28 + (slots > 0 ? 8 : 0);
     if (allDay.isEmpty) {
       return SizedBox(height: reserved.toDouble());
@@ -773,8 +751,8 @@ class _AgendaViewState extends State<AgendaView> {
       child: LayoutBuilder(builder: (context, constraints) {
         final laneWidth = constraints.maxWidth - labelWidth;
         final lanes = _assignLanes(timed);
-        final laneCount =
-            lanes.values.fold(0, (max, lane) => lane + 1 > max ? lane + 1 : max);
+        final laneCount = lanes.values
+            .fold(0, (max, lane) => lane + 1 > max ? lane + 1 : max);
         final columns = laneCount == 0 ? 1 : laneCount;
         return Stack(children: [
           for (var minute = startMin; minute < endMin; minute += 60)
@@ -790,8 +768,7 @@ class _AgendaViewState extends State<AgendaView> {
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           fontSize: compact ? 9 : null,
-                          color:
-                              Theme.of(context).colorScheme.onSurfaceVariant,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                   ),
                 ),
@@ -804,11 +781,11 @@ class _AgendaViewState extends State<AgendaView> {
             ),
           for (final entry in timed)
             Positioned(
-              top: ((entry.beginMinute! - startMin).clamp(0, endMin - startMin)) /
+              top: ((entry.beginMinute! - startMin)
+                      .clamp(0, endMin - startMin)) /
                   60 *
                   hourHeight,
-              left: labelWidth +
-                  laneWidth * (lanes[entry]! / columns),
+              left: labelWidth + laneWidth * (lanes[entry]! / columns),
               width: laneWidth / columns,
               height: ((entry.endMinute ?? entry.beginMinute! + 45) -
                           entry.beginMinute!)
@@ -882,11 +859,11 @@ class _AgendaViewState extends State<AgendaView> {
                     // Blocchi troppo bassi mostrano solo le righe che
                     // ci stanno: prima la materia, poi il docente e
                     // infine il testo dell'evento.
-                    final showTeacher = box.maxHeight >= 38 &&
-                        entry.teacherName != null;
+                    final showTeacher =
+                        box.maxHeight >= 38 && entry.teacherName != null;
                     final body = _entryBody(entry);
-                    final showBody =
-                        body != null && box.maxHeight >= (showTeacher ? 46 : 30);
+                    final showBody = body != null &&
+                        box.maxHeight >= (showTeacher ? 46 : 30);
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -904,8 +881,7 @@ class _AgendaViewState extends State<AgendaView> {
                             entry.teacherName!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style:
-                                TextStyle(color: foreground, fontSize: 11),
+                            style: TextStyle(color: foreground, fontSize: 11),
                           ),
                         // Testo del compito/evento: spesso coincide con il
                         // titolo (es. i "notes" dei compiti AGHW), quindi si
@@ -917,8 +893,7 @@ class _AgendaViewState extends State<AgendaView> {
                               body,
                               maxLines: 4,
                               overflow: TextOverflow.ellipsis,
-                              style:
-                                  TextStyle(color: foreground, fontSize: 11),
+                              style: TextStyle(color: foreground, fontSize: 11),
                             ),
                           ),
                       ],
@@ -953,114 +928,113 @@ class _AgendaViewState extends State<AgendaView> {
         builder: (context, setDialogState) => AlertDialog(
           title: Text(entry.displayTitle),
           content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (entry.isTest)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Chip(
-                  avatar: const Icon(Icons.assignment_late_outlined, size: 18),
-                  label: const Text('Verifica o prova'),
-                  backgroundColor:
-                      Theme.of(context).colorScheme.errorContainer,
-                ),
-              ),
-            if (entry.displaySubject.isNotEmpty)
-              _detailRow(context, Icons.menu_book_outlined, 'Materia',
-                  entry.displaySubject),
-            if (entry.teacherName != null)
-              _detailRow(context, Icons.person_outline, 'Professore',
-                  entry.teacherName!),
-            if (when.isNotEmpty)
-              _detailRow(context, Icons.schedule_outlined, 'Quando', when),
-            if (entry.gradeDetail case final gradeDetail?)
-              _detailRow(context, Icons.grade_outlined, 'Voto', gradeDetail),
-            if (entry.record?.typeLabel case final typeLabel?)
-              _detailRow(context, Icons.label_outline, 'Tipo', typeLabel),
-            if (entry.content != null && entry.content != entry.title) ...[
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(entry.contentLabel,
-                        style: Theme.of(context).textTheme.labelLarge),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (entry.isTest)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Chip(
+                    avatar:
+                        const Icon(Icons.assignment_late_outlined, size: 18),
+                    label: const Text('Verifica o prova'),
+                    backgroundColor:
+                        Theme.of(context).colorScheme.errorContainer,
                   ),
-                  if (urlPattern.hasMatch(entry.content!))
-                    IconButton(
-                      tooltip: _compactLinks
-                          ? 'Mostra i link per esteso'
-                          : 'Abbrevia i link',
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(_compactLinks
-                          ? Icons.link_off
-                          : Icons.link,
-                          size: 18),
-                      onPressed: () => setDialogState(
-                          () => _compactLinks = !_compactLinks),
+                ),
+              if (entry.displaySubject.isNotEmpty)
+                _detailRow(context, Icons.menu_book_outlined, 'Materia',
+                    entry.displaySubject),
+              if (entry.teacherName != null)
+                _detailRow(context, Icons.person_outline, 'Professore',
+                    entry.teacherName!),
+              if (when.isNotEmpty)
+                _detailRow(context, Icons.schedule_outlined, 'Quando', when),
+              if (entry.gradeDetail case final gradeDetail?)
+                _detailRow(context, Icons.grade_outlined, 'Voto', gradeDetail),
+              if (entry.record?.typeLabel case final typeLabel?)
+                _detailRow(context, Icons.label_outline, 'Tipo', typeLabel),
+              if (entry.content != null && entry.content != entry.title) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(entry.contentLabel,
+                          style: Theme.of(context).textTheme.labelLarge),
                     ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: LinkedText(
-                    entry.content!,
-                    compact: _compactLinks,
+                    if (urlPattern.hasMatch(entry.content!))
+                      IconButton(
+                        tooltip: _compactLinks
+                            ? 'Mostra i link per esteso'
+                            : 'Abbrevia i link',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(_compactLinks ? Icons.link_off : Icons.link,
+                            size: 18),
+                        onPressed: () => setDialogState(
+                            () => _compactLinks = !_compactLinks),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: LinkedText(
+                      entry.content!,
+                      compact: _compactLinks,
+                    ),
                   ),
                 ),
+              ],
+              if (entry.teacherMessage case final teacherMessage?) ...[
+                const SizedBox(height: 12),
+                Text('Messaggio del docente',
+                    style: Theme.of(context).textTheme.labelLarge),
+                const SizedBox(height: 4),
+                LinkedText(teacherMessage, compact: _compactLinks),
+              ],
+              if (widget.themeController.debugMode) ...[
+                const Divider(height: 20),
+                DebugInfoText([
+                  'id: ${entry.id}',
+                  if (entry.record != null)
+                    debugMatchTrace(
+                        entry.record!, widget.timetableController.timetable),
+                  'keyword: ${entry.hasSchoolKeyword}  override: ${entry.testOverride}  isTest: ${entry.isTest}',
+                  'typeLabel: ${entry.record?.typeLabel ?? '-'}',
+                  if (entry.record != null) debugRecordText(entry.record!),
+                  if (entry.task != null)
+                    'task: id=${entry.task!.id} done=${entry.task!.isDone} subject="${entry.task!.subject}" due=${entry.task!.dueDate}',
+                ].join('\n')),
+              ],
+            ],
+          ),
+          actions: [
+            if (entry.task != null)
+              TextButton.icon(
+                onPressed: () {
+                  Navigator.pop(context);
+                  _editTask(context, entry.task!);
+                },
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Modifica'),
               ),
-            ],
-            if (entry.teacherMessage case final teacherMessage?) ...[
-              const SizedBox(height: 12),
-              Text('Messaggio del docente',
-                  style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(height: 4),
-              LinkedText(teacherMessage, compact: _compactLinks),
-            ],
-            if (widget.themeController.debugMode) ...[
-              const Divider(height: 20),
-              DebugInfoText([
-                'id: ${entry.id}',
-                if (entry.record != null)
-                  debugMatchTrace(
-                      entry.record!, widget.timetableController.timetable),
-                'keyword: ${entry.hasSchoolKeyword}  override: ${entry.testOverride}  isTest: ${entry.isTest}',
-                'typeLabel: ${entry.record?.typeLabel ?? '-'}',
-                if (entry.record != null) debugRecordText(entry.record!),
-                if (entry.task != null)
-                  'task: id=${entry.task!.id} done=${entry.task!.isDone} subject="${entry.task!.subject}" due=${entry.task!.dueDate}',
-              ].join('\n')),
-            ],
-          ],
-        ),
-        actions: [
-          if (entry.task != null)
             TextButton.icon(
               onPressed: () {
+                widget.controller.setTestFlag(entry.id, !entry.isTest);
                 Navigator.pop(context);
-                _editTask(context, entry.task!);
               },
-              icon: const Icon(Icons.edit_outlined),
-              label: const Text('Modifica'),
+              icon: Icon(entry.isTest
+                  ? Icons.label_off_outlined
+                  : Icons.assignment_late_outlined),
+              label: Text(entry.isTest
+                  ? 'Rimuovi tag verifica'
+                  : 'Segna come verifica'),
             ),
-          TextButton.icon(
-            onPressed: () {
-              widget.controller.setTestFlag(entry.id, !entry.isTest);
-              Navigator.pop(context);
-            },
-            icon: Icon(entry.isTest
-                ? Icons.label_off_outlined
-                : Icons.assignment_late_outlined),
-            label: Text(entry.isTest
-                ? 'Rimuovi tag verifica'
-                : 'Segna come verifica'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Chiudi'),
-          ),
-        ],
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Chiudi'),
+            ),
+          ],
         ),
       ),
     );
@@ -1096,13 +1070,11 @@ class _AgendaViewState extends State<AgendaView> {
           Icon(icon, size: 18),
           const SizedBox(width: 8),
           Expanded(
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label,
-                      style: Theme.of(context).textTheme.labelSmall),
-                  Text(value),
-                ]),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label, style: Theme.of(context).textTheme.labelSmall),
+              Text(value),
+            ]),
           ),
         ]),
       );
@@ -1112,8 +1084,7 @@ class _AgendaViewState extends State<AgendaView> {
   Widget _monthView(
       BuildContext context, List<_AgendaEntry> entries, DateTime monthDate) {
     final first = DateTime(monthDate.year, monthDate.month, 1);
-    final dayCount =
-        DateTime(monthDate.year, monthDate.month + 1, 0).day;
+    final dayCount = DateTime(monthDate.year, monthDate.month + 1, 0).day;
     final offset = first.weekday - 1;
     final cellCount = ((offset + dayCount + 6) ~/ 7) * 7;
     return LayoutBuilder(builder: (context, constraints) {
@@ -1151,8 +1122,8 @@ class _AgendaViewState extends State<AgendaView> {
                 if (dayNumber < 1 || dayNumber > dayCount) {
                   return const SizedBox.shrink();
                 }
-                final date = DateTime(
-                    monthDate.year, monthDate.month, dayNumber);
+                final date =
+                    DateTime(monthDate.year, monthDate.month, dayNumber);
                 final dayEntries = _forDate(entries, date);
                 final selected = _sameAgendaDate(date, _selectedDate);
                 final today = _sameAgendaDate(date, DateTime.now());
@@ -1258,14 +1229,10 @@ class _AgendaViewState extends State<AgendaView> {
                 entry.displayTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context)
-                    .textTheme
-                    .labelSmall
-                    ?.copyWith(
-                        color: entry.subject != null
-                            ? _contrastForeground(
-                                Color(entry.subject!.colorValue))
-                            : colors.onSecondaryContainer),
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: entry.subject != null
+                        ? _contrastForeground(Color(entry.subject!.colorValue))
+                        : colors.onSecondaryContainer),
               ),
             ),
           if (entries.length > 3)
@@ -1278,8 +1245,7 @@ class _AgendaViewState extends State<AgendaView> {
       {bool compact = false}) {
     final today = _sameAgendaDate(day, DateTime.now());
     return Padding(
-      padding:
-          EdgeInsets.fromLTRB(12, compact ? 8 : 10, 8, compact ? 4 : 8),
+      padding: EdgeInsets.fromLTRB(12, compact ? 8 : 10, 8, compact ? 4 : 8),
       child: Row(
         children: [
           if (!compact)
@@ -1352,17 +1318,16 @@ class _AgendaViewState extends State<AgendaView> {
     return ListTile(
       key: ValueKey('record-${entry.record!.id}'),
       leading: CircleAvatar(
-        backgroundColor: entry.subject != null
-            ? Color(entry.subject!.colorValue)
-            : null,
+        backgroundColor:
+            entry.subject != null ? Color(entry.subject!.colorValue) : null,
         foregroundColor: entry.subject != null
             ? _contrastForeground(Color(entry.subject!.colorValue))
             : null,
         child: entry.isGrade && entry.gradeDisplay != null
             ? Text(entry.gradeDisplay!,
                 maxLines: 1,
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w700))
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w700))
             : Icon(
                 entry.isTest
                     ? Icons.assignment_late_outlined

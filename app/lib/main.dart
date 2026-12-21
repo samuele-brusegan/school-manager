@@ -17,7 +17,10 @@ import 'model/infrastructure/classviva_rest_gateway.dart';
 import 'model/infrastructure/secure_credential_store.dart';
 import 'model/services/app_analytics.dart';
 import 'model/services/background_sync.dart';
+import 'model/services/dnd_service.dart';
+import 'model/services/home_widget_sync.dart';
 import 'model/services/import_proposal_builder.dart';
+import 'model/services/notification_service.dart';
 import 'view/app_palette.dart';
 import 'view/home_page.dart';
 
@@ -70,10 +73,15 @@ Future<void> main() async {
     repository: repository,
     builder: ImportProposalBuilder(),
   );
+  final notifications = NotificationService();
+  await notifications.init();
   final schoolDataController = SchoolDataController(
     dataGateway: classVivaGateway,
     sessionGateway: classVivaGateway,
     repository: schoolDataRepository,
+    notifications: notifications,
+    notifyNews: () => themeController.notifyRegisterNews,
+    notifyReminders: () => themeController.notifyReminders,
   );
   schoolDataController
       .setAutoRefreshMinutes(themeController.autoRefreshMinutes);
@@ -82,6 +90,17 @@ Future<void> main() async {
     enabled: themeController.backgroundSyncEnabled,
     minutes: themeController.autoRefreshMinutes,
   );
+  // Widget home e silenzio automatico si risincronizzano a ogni
+  // cambiamento dell'orario o delle campanelle.
+  timetableController.onTimetableChanged = () async {
+    await HomeWidgetSync.sync(timetableController.timetable);
+    await DndService.sync(
+      timetable: themeController.dndDuringLessons
+          ? timetableController.timetable
+          : null,
+      periodsForWeekday: timetableController.periodsForWeekday,
+    );
+  };
   final analytics = await AppAnalytics.init();
   runApp(
     SchoolManagerApp(

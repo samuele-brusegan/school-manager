@@ -111,6 +111,45 @@ class SqliteThemePreferenceRepository implements ThemePreferenceRepository {
     );
   }
 
+  Future<bool> _getFlag(String key, {bool fallback = true}) async {
+    final rows = await _database.query(
+      'app_settings',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    return rows.isEmpty ? fallback : rows.single['value'] == 'true';
+  }
+
+  Future<void> _saveFlag(String key, bool enabled) => _database.insert(
+        'app_settings',
+        {'key': key, 'value': enabled.toString()},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+  @override
+  Future<bool> getNotifyRegisterNews() => _getFlag('notify_register_news');
+
+  @override
+  Future<void> saveNotifyRegisterNews(bool enabled) =>
+      _saveFlag('notify_register_news', enabled);
+
+  @override
+  Future<bool> getNotifyReminders() => _getFlag('notify_reminders');
+
+  @override
+  Future<void> saveNotifyReminders(bool enabled) =>
+      _saveFlag('notify_reminders', enabled);
+
+  @override
+  Future<bool> getDndDuringLessons() =>
+      _getFlag('dnd_lessons', fallback: false);
+
+  @override
+  Future<void> saveDndDuringLessons(bool enabled) =>
+      _saveFlag('dnd_lessons', enabled);
+
   @override
   Future<Map<String, double>> getGradeTargets() async {
     final rows = await _database.query(

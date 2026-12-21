@@ -37,7 +37,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _tab = 0;
   int _displayedDay = DateTime.now().weekday.clamp(1, 5);
   bool _dayMode = false;
@@ -47,13 +47,36 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.timetableController.load();
-    widget.schoolDataController.loadLocal();
+    // Prima carica la cache locale, poi — se i dati sono più vecchi
+    // dell'intervallo di auto-refresh o mai scaricati — li aggiorna subito.
+    widget.schoolDataController
+        .loadLocal()
+        .then((_) => widget.schoolDataController.refreshIfStale());
     widget.analytics.screenView(_screenNames[_tab]);
     WidgetsBinding.instance
         .addPostFrameCallback((_) => _checkForUpdates());
     WidgetsBinding.instance
         .addPostFrameCallback((_) => _showWelcomeIfNeeded());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Al ritorno in foreground riprova l'aggiornamento automatico: il
+  /// timer periodico non gira mentre l'app è sospesa in background.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.schoolDataController.refreshIfStale();
+      // Risincronizza widget/silenzio: il permesso Non disturbare può
+      // essere stato concesso dalle impostazioni di sistema.
+      widget.timetableController.syncAutomations();
+    }
   }
 
   /// Tutorial di benvenuto mostrato solo al primo avvio dell'app.

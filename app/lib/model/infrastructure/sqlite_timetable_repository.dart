@@ -426,6 +426,18 @@ class SqliteSchoolDataRepository implements SchoolDataRepository {
   }
 
   @override
+  Future<bool> hasCachedSection(String section) async {
+    final rows = await _database.query(
+      'classviva_cache',
+      columns: ['section'],
+      where: 'section = ?',
+      whereArgs: [section],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  @override
   Future<DateTime?> getLastUpdated() async {
     final rows = await _database.rawQuery(
       'SELECT MAX(fetched_at) AS fetched_at FROM classviva_cache',

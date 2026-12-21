@@ -13,6 +13,7 @@ import '../controller/theme_controller.dart';
 import '../controller/timetable_controller.dart';
 import '../model/contracts/classviva_data_gateway.dart';
 import '../model/entities/classroom_resource.dart';
+import '../model/services/dnd_service.dart';
 import '../model/entities/period_time.dart';
 import '../model/entities/subject.dart';
 import '../model/services/app_analytics.dart';
@@ -648,6 +649,74 @@ class _ClasseVivaPage extends StatelessWidget {
               value: themeController.showAttendanceRate,
               onChanged: themeController.setShowAttendanceRate,
             ),
+          ),
+          const SizedBox(height: 16),
+          const _SettingsSectionHeader(
+              icon: Icons.notifications_outlined,
+              title: 'Notifiche e automazioni',
+              subtitle:
+                  'Avvisi per le novità, promemoria e silenzio in classe',
+              accent: AppPalette.amber),
+          Card(
+            child: Column(children: [
+              SwitchListTile.adaptive(
+                secondary: const Icon(Icons.new_releases_outlined),
+                title: const Text('Novità dal registro'),
+                subtitle: const Text(
+                    'Notifica quando un aggiornamento trova voti, comunicazioni o note nuove.'),
+                value: themeController.notifyRegisterNews,
+                onChanged: (value) async {
+                  if (value) {
+                    final granted = await schoolDataController
+                        .requestNotificationPermission();
+                    if (!granted && context.mounted) {
+                      showAppMessage(context,
+                          'Notifiche non autorizzate: abilitale dalle impostazioni di sistema.');
+                    }
+                  }
+                  await themeController.setNotifyRegisterNews(value);
+                },
+              ),
+              const Divider(height: 1),
+              SwitchListTile.adaptive(
+                secondary: const Icon(Icons.alarm_outlined),
+                title: const Text('Promemoria verifiche e compiti'),
+                subtitle: const Text(
+                    'Notifica la sera prima delle verifiche e dei compiti in scadenza.'),
+                value: themeController.notifyReminders,
+                onChanged: (value) async {
+                  if (value) {
+                    final granted = await schoolDataController
+                        .requestNotificationPermission();
+                    if (!granted && context.mounted) {
+                      showAppMessage(context,
+                          'Notifiche non autorizzate: abilitale dalle impostazioni di sistema.');
+                    }
+                  }
+                  await themeController.setNotifyReminders(value);
+                  await schoolDataController.resyncReminders();
+                },
+              ),
+              const Divider(height: 1),
+              SwitchListTile.adaptive(
+                secondary: const Icon(Icons.do_not_disturb_on_outlined),
+                title: const Text('Silenzio durante le lezioni'),
+                subtitle: const Text(
+                    'Attiva Non disturbare negli orari delle campanelle, anche ad app chiusa.'),
+                value: themeController.dndDuringLessons,
+                onChanged: (value) async {
+                  await themeController.setDndDuringLessons(value);
+                  if (value && !await DndService.isPolicyGranted()) {
+                    await DndService.requestPolicyAccess();
+                    if (context.mounted) {
+                      showAppMessage(context,
+                          'Concedi l’accesso a Non disturbare dalla schermata di sistema appena aperta.');
+                    }
+                  }
+                  await controller.syncAutomations();
+                },
+              ),
+            ]),
           ),
         ]),
       );

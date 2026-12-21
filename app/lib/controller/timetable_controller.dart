@@ -18,6 +18,14 @@ class TimetableController extends ChangeNotifier {
   bool isLoading = false;
   String? error;
 
+  /// Chiamata dopo ogni caricamento riuscito dell'orario: usata per
+  /// sincronizzare il widget home e gli alarmi di silenzio automatico.
+  Future<void> Function()? onTimetableChanged;
+
+  /// Rilancia [onTimetableChanged] senza ricaricare i dati (es. quando
+  /// cambia solo una preferenza collegata all'orario).
+  Future<void> syncAutomations() => onTimetableChanged?.call() ?? Future.value();
+
   List<PeriodTime> periodsForWeekday(int weekday) {
     final specific = periodTimes
         .where((period) => period.weekday == weekday)
@@ -85,6 +93,7 @@ class TimetableController extends ChangeNotifier {
       isLoading = false;
       notifyListeners();
     }
+    if (error == null) await onTimetableChanged?.call();
   }
 
   Future<void> addLesson({
@@ -458,6 +467,7 @@ class TimetableController extends ChangeNotifier {
     periodTimes = allPeriods;
     timetable = Timetable(subjects: current.subjects, lessons: updatedLessons);
     notifyListeners();
+    await onTimetableChanged?.call();
   }
 
   List<PeriodTime> _periodsFor(int weekday, List<PeriodTime> source) {

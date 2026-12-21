@@ -19,6 +19,15 @@ class ThemeController extends ChangeNotifier {
   /// Intervallo di aggiornamento automatico ClasseViva in minuti (0 = mai).
   int autoRefreshMinutes = 5;
 
+  /// Notifica quando un refresh trova voti, comunicazioni o note nuove.
+  bool notifyRegisterNews = true;
+
+  /// Promemoria la sera prima di verifiche e compiti in scadenza.
+  bool notifyReminders = true;
+
+  /// Attiva "Non disturbare" durante le ore di lezione.
+  bool dndDuringLessons = false;
+
   /// Obiettivi di media per materia (chiave = nome materia ClasseViva).
   Map<String, double> gradeTargets = {};
 
@@ -46,6 +55,9 @@ class ThemeController extends ChangeNotifier {
     weekendMode = await _repository.getWeekendMode();
     debugMode = await _repository.getDebugMode();
     autoRefreshMinutes = await _repository.getAutoRefreshMinutes();
+    notifyRegisterNews = await _repository.getNotifyRegisterNews();
+    notifyReminders = await _repository.getNotifyReminders();
+    dndDuringLessons = await _repository.getDndDuringLessons();
     backgroundSyncEnabled = await _repository.getBackgroundSyncEnabled();
     gradeTargets = await _repository.getGradeTargets();
     defaultGradeTarget = await _repository.getDefaultGradeTarget();
@@ -80,6 +92,27 @@ class ThemeController extends ChangeNotifier {
     if (autoRefreshMinutes == minutes) return;
     await _repository.saveAutoRefreshMinutes(minutes);
     autoRefreshMinutes = minutes;
+    notifyListeners();
+  }
+
+  Future<void> setNotifyRegisterNews(bool enabled) async {
+    if (notifyRegisterNews == enabled) return;
+    await _repository.saveNotifyRegisterNews(enabled);
+    notifyRegisterNews = enabled;
+    notifyListeners();
+  }
+
+  Future<void> setNotifyReminders(bool enabled) async {
+    if (notifyReminders == enabled) return;
+    await _repository.saveNotifyReminders(enabled);
+    notifyReminders = enabled;
+    notifyListeners();
+  }
+
+  Future<void> setDndDuringLessons(bool enabled) async {
+    if (dndDuringLessons == enabled) return;
+    await _repository.saveDndDuringLessons(enabled);
+    dndDuringLessons = enabled;
     notifyListeners();
   }
 

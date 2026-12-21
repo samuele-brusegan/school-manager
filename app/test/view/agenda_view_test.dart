@@ -136,9 +136,8 @@ void main() {
     );
     final today = DateTime.now();
     final date = DateTime(today.year, today.month, today.day);
-    final begin = DateTime(date.year, date.month, date.day, 12)
-        .toUtc()
-        .toIso8601String();
+    final begin =
+        DateTime(date.year, date.month, date.day, 12).toUtc().toIso8601String();
     schoolController.records[ClassVivaSection.lessons] = [
       for (final position in const [5, 6])
         ClassVivaRecord(
@@ -214,10 +213,10 @@ void main() {
     );
     final today = DateTime.now();
     final date = DateTime(today.year, today.month, today.day);
-    String apiTime(int minute) => DateTime(date.year, date.month, date.day,
-            minute ~/ 60, minute % 60)
-        .toUtc()
-        .toIso8601String();
+    String apiTime(int minute) =>
+        DateTime(date.year, date.month, date.day, minute ~/ 60, minute % 60)
+            .toUtc()
+            .toIso8601String();
     schoolController.records[ClassVivaSection.grades] = [
       ClassVivaRecord(
         id: 'grade-1',
@@ -352,6 +351,9 @@ class _MemorySchoolDataRepository implements SchoolDataRepository {
   @override
   Future<DateTime?> getLastUpdated() async => null;
   @override
+  Future<bool> hasCachedSection(String section) async =>
+      storedRecords.containsKey(section);
+  @override
   Future<List<ClassVivaRecord>> getRecords(String section) async =>
       storedRecords[section] ?? const [];
   @override
@@ -382,6 +384,12 @@ class _MemoryThemeRepository implements ThemePreferenceRepository {
   @override
   Future<bool> getBackgroundSyncEnabled() async => false;
   @override
+  Future<bool> getDndDuringLessons() async => false;
+  @override
+  Future<bool> getNotifyRegisterNews() async => false;
+  @override
+  Future<bool> getNotifyReminders() async => false;
+  @override
   Future<bool> getDebugMode() async => false;
   @override
   Future<bool> getDebugUnlocked() async => false;
@@ -401,6 +409,12 @@ class _MemoryThemeRepository implements ThemePreferenceRepository {
   Future<void> saveAutoRefreshMinutes(int minutes) async {}
   @override
   Future<void> saveBackgroundSyncEnabled(bool enabled) async {}
+  @override
+  Future<void> saveDndDuringLessons(bool enabled) async {}
+  @override
+  Future<void> saveNotifyRegisterNews(bool enabled) async {}
+  @override
+  Future<void> saveNotifyReminders(bool enabled) async {}
   @override
   Future<void> saveDebugMode(bool enabled) async {}
   @override
